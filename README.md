@@ -8,6 +8,8 @@ I started using 123D way back when to make 3D printable things, then Autodesk ki
 
 Obviously, there are alternative - the excellent FreeCAD and OpenSCAD projects for two. But they don't quite work how I want to, so here we are.
 
+Oh, you may see some references to Rover in the code. This is because it was originally called RoverCAD - unfortunately in the time that I started it and now a different product was released called RoverCAD so I had to rename it. But too much of the internals were already referencing rover to change it all.
+
 ## Status: Milestone 1
 
 - 2D drafting: LINE, PLINE (with arcs), CIRCLE (center/diameter/2P/3P/TTR), ARC, RECTANG, ELLIPSE, POINT
