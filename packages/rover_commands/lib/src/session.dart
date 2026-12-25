@@ -194,6 +194,15 @@ class CommandSession with Observable {
   /// normal, or `null` to fall back.
   (Solid3dEntity, int, Vec3, Vec3)? Function(Vec2 world, double tolerance)? facePicker;
 
+  /// Optional 3D object snap (installed by the 3D viewport): the nearest
+  /// entity grip within pick tolerance of the pointer, keeping its real Z.
+  /// Called before the 2D osnap pass; `null` when not in a 3D view or no
+  /// grip is under the pointer.
+  (Vec3 point, OsnapMode mode, Handle entity)? Function()? snap3d;
+
+  /// Entity excluded from [snap3d] — the solid whose grip is being dragged.
+  Handle? snap3dExclude;
+
   /// Host services available to commands (e.g. plot output), keyed by name.
   final Map<String, Object> services = {};
 
@@ -417,6 +426,13 @@ class CommandSession with Observable {
       return SnapResult(raw);
     }
     final modes = _oneShot ?? (settings.osnap ? settings.modes : const <OsnapMode>{});
+    if (modes.isNotEmpty) {
+      // 3D grip snap first: keeps the real Z so solids can be aligned
+      // vertically, not just in plan.
+      if (snap3d?.call() case final s3?) {
+        return SnapResult(s3.$1, mode: s3.$2, entity: s3.$3);
+      }
+    }
     final s = osnap.snap(raw.xy, aperture, modes, base: p.base?.xy, space: space);
     if (s != null) {
       // Snap points drop onto the UCS drawing plane, like AutoCAD.
@@ -485,7 +501,7 @@ class CommandSession with Observable {
       final grips = e.gripPoints;
       for (var i = 0; i < grips.length; i++) {
         if (grips[i].distanceTo(world) <= gripTol) {
-          _startGripEdit(e, i);
+          startGripEdit(e, i);
           return;
         }
       }
@@ -499,16 +515,26 @@ class CommandSession with Observable {
     }
   }
 
-  void _startGripEdit(Entity e, int index) {
-    final grip = e.gripPoints[index];
+  /// Starts a grip edit on [e]: the entity is dragged by that grip and
+  /// dropped on the picked point. In 3D views, drops snap to other
+  /// entities' 3D grips (corners, edge centres, face centres) with their
+  /// real Z — which is how solids get aligned.
+  void startGripEdit(Entity e, int index) {
+    final grips3 = e.gripPoints3;
+    final base3 = index < grips3.length ? grips3[index] : e.gripPoints[index].toVec3();
     final def = CommandDef('GRIPEDIT', (ctx) async {
-      final r = await ctx.getPoint('Specify stretch point', base: grip.toVec3(), preview: (p) {
-        final moved = e.moveGrip(index, p.xy);
-        return moved == null ? const [] : drawing.curvesOf(moved);
-      });
-      if (r is PointResult) {
-        final moved = e.moveGrip(index, r.point.xy);
-        if (moved != null) ctx.transaction((tx) => tx.replace(moved));
+      snap3dExclude = e.handle;
+      try {
+        final r = await ctx.getPoint('Specify stretch point', base: base3, preview: (p) {
+          final moved = e.moveGrip3(index, p);
+          return moved == null ? const [] : drawing.curvesOf(moved);
+        });
+        if (r is PointResult) {
+          final moved = e.moveGrip3(index, r.point);
+          if (moved != null) ctx.transaction((tx) => tx.replace(moved));
+        }
+      } finally {
+        snap3dExclude = null;
       }
     });
     unawaited(_run(def, remember: false));

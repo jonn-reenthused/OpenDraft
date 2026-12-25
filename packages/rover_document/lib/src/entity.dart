@@ -129,6 +129,18 @@ abstract class Entity {
   /// A copy with one grip moved to [to], or `null` if unsupported.
   Entity? moveGrip(int index, Vec2 to) => null;
 
+  /// Characteristic 3D points (world space) for grips and 3D snaps:
+  /// corners, edge centres and face centres. Defaults to the 2D
+  /// [gripPoints] at Z = 0 — indexes correspond between the two lists.
+  List<Vec3> get gripPoints3 => [for (final g in gripPoints) g.toVec3()];
+
+  /// Optional kind per [gripPoints3] entry, for snap markers.
+  List<Grip3Kind>? get gripKinds3 => null;
+
+  /// A copy with one 3D grip moved to [to], or `null` if unsupported.
+  /// Defaults to the planar [moveGrip].
+  Entity? moveGrip3(int index, Vec3 to) => moveGrip(index, to.xy);
+
   /// Short description for LIST.
   Map<String, String> describe() => {};
 
@@ -161,3 +173,6 @@ bool isPlanarMatrix4(Matrix4 m) =>
 /// The XY part of a planar [m] as a [Matrix3].
 Matrix3 planarMatrix3(Matrix4 m) =>
     Matrix3(m.at(0, 0), m.at(1, 0), m.at(0, 1), m.at(1, 1), m.at(0, 3), m.at(1, 3));
+
+/// Coarse classification of a 3D grip, used for snap markers.
+enum Grip3Kind { corner, edge, face, point }

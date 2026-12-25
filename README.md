@@ -59,6 +59,13 @@ is decided by where the drag starts). In 2D plan view only X/Y translation and
 Z rotation are offered. The typed MOVE/ROTATE commands still work from the
 command line.
 
+Done so far: **3D grips** — selected solids show grips on every corner,
+edge centre and face centre (meshes get bounding-box corners). Dragging a
+grip translates the solid by that anchor, and while dragging the drop point
+snaps to other entities' 3D grips — keeping real Z — so parts can be picked
+up by a corner and landed on a target vertex, edge midpoint or face centre.
+Grip snaps use the standard endpoint/midpoint/centre markers.
+
 ## Writing a plugin
 
 Create `~/.opendraft/plugins/hello_star/plugin.toml`:
