@@ -2,6 +2,12 @@
 
 An AutoCAD-compatible 2D/3D CAD and drafting package written in Flutter for macOS, Windows, and Linux, with a sandboxed Lua plugin system.
 
+## Why does this exist?
+
+I started using 123D way back when to make 3D printable things, then Autodesk killed it. So I moved to Fusion but realised that, given their anti-hobbyist actions, eventually Fusion would go the same way. So I started working on an alternative, noodling like I do over time. Then a banner started popping up on Fusion talking about new Licensing in 2027. Sort of feel like the end for that. So i've got it in an early Alpha state and released it publicly.
+
+Obviously, there are alternative - the excellent FreeCAD and OpenSCAD projects for two. But they don't quite work how I want to, so here we are.
+
 ## Status: Milestone 1
 
 - 2D drafting: LINE, PLINE (with arcs), CIRCLE (center/diameter/2P/3P/TTR), ARC, RECTANG, ELLIPSE, POINT
