@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rover_commands/rover_commands.dart';
@@ -5,7 +7,22 @@ import 'package:rover_document/rover_document.dart';
 import 'package:rover_geometry/rover_geometry.dart';
 import 'package:rover_render/rover_render.dart';
 
-import 'section_test.dart' show boxMesh;
+/// Box mesh with feature edges and per-face triangle ids (so face-centre
+/// grips exist).
+Mesh3 boxMesh(Vec3 o, double sx, double sy, double sz) {
+  final v = [
+    for (final z in [0.0, sz])
+      for (final y in [0.0, sy])
+        for (final x in [0.0, sx]) o + Vec3(x, y, z)
+  ];
+  const quads = [
+    [0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]
+  ];
+  final m = Mesh3.fromTriangles(v, [for (final q in quads) ...[q[0], q[1], q[2], q[0], q[2], q[3]]]);
+  return Mesh3(m.positions, m.indices,
+      faceIds: Uint32List.fromList([for (var i = 0; i < 6; i++) ...[i, i]]),
+      edges: m.featureEdges());
+}
 
 void main() {
   const size = Size(400, 300);
@@ -45,6 +62,35 @@ void main() {
     // The same spot snaps to box 2's own corner when that's what's there.
     final s = gripSnap3d(d, v, v.worldToScreen3(const Vec3(30, 0, 10)), tolerancePx: 6);
     expect(s!.$3, d.modelSpaceEntities.last.handle);
+  });
+
+  test('gripSnap3d filters grips by enabled osnap modes', () {
+    final d = scene();
+    final v = view(d.modelSpaceEntities.fold(BBox3.empty, (b, e) => b.union(e.bbox3)));
+    final corner = const Vec3(10, 10, 10);
+    const onlyMid = {OsnapMode.midpoint};
+    // END off at a corner: the corner is skipped and no allowed grip is
+    // within tolerance — nothing snaps.
+    expect(gripSnap3d(d, v, v.worldToScreen3(corner), modes: onlyMid, tolerancePx: 6),
+        isNull);
+    // With MID on, an edge-centre grip still snaps and reports midpoint.
+    final e = d.modelSpaceEntities.first;
+    final midI =
+        e.gripKinds3!.indexWhere((k) => k == Grip3Kind.edge);
+    final s = gripSnap3d(d, v, v.worldToScreen3(e.gripPoints3[midI]),
+        modes: onlyMid, tolerancePx: 6);
+    expect(s!.$2, OsnapMode.midpoint);
+    // At the top face centre: with CEN off the face grip is filtered even
+    // though it is the nearest — a screen-coincident edge midpoint wins
+    // instead (its pixel nearly overlaps in this view).
+    const onlyCen = {OsnapMode.center};
+    final faceI = [
+      for (var i = 0; i < e.gripPoints3.length; i++)
+        if (e.gripKinds3![i] == Grip3Kind.face && e.gripPoints3[i].z > 9) i
+    ].single;
+    final faceAt = v.worldToScreen3(e.gripPoints3[faceI]);
+    expect(gripSnap3d(d, v, faceAt, modes: onlyMid, tolerancePx: 6)!.$2, OsnapMode.midpoint);
+    expect(gripSnap3d(d, v, faceAt, modes: onlyCen, tolerancePx: 6)!.$2, OsnapMode.center);
   });
 
   test('gripHit3d finds the selected entity grip under the pointer', () {

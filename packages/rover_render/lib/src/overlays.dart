@@ -229,22 +229,40 @@ class OverlayPainter extends CustomPainter {
 
   void _paintPreview(Canvas canvas) {
     final curves = session.preview;
-    if (curves.isEmpty) return;
-    canvas.save();
-    final o = view.worldToScreen(Vec2.zero);
-    canvas.translate(o.dx, o.dy);
-    canvas.scale(view.scale, -view.scale);
-    final path = Path();
-    for (final c in curves) {
-      addCurveToPath(path, c, Vec2.zero);
+    if (curves.isNotEmpty) {
+      canvas.save();
+      final o = view.worldToScreen(Vec2.zero);
+      canvas.translate(o.dx, o.dy);
+      canvas.scale(view.scale, -view.scale);
+      final path = Path();
+      for (final c in curves) {
+        addCurveToPath(path, c, Vec2.zero);
+      }
+      canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = _previewColor
+            ..strokeWidth = 1 / view.scale);
+      canvas.restore();
     }
-    canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..color = _previewColor
-          ..strokeWidth = 1 / view.scale);
-    canvas.restore();
+    // World-space preview polylines (3D ghosts — e.g. a dragged solid).
+    final polylines = session.preview3;
+    if (polylines.isNotEmpty) {
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..color = _previewColor
+        ..strokeWidth = 1;
+      for (final pl in polylines) {
+        if (pl.length < 2) continue;
+        final path = Path()..moveTo(view.worldToScreen3(pl.first).dx, view.worldToScreen3(pl.first).dy);
+        for (var i = 1; i < pl.length; i++) {
+          final s = view.worldToScreen3(pl[i]);
+          path.lineTo(s.dx, s.dy);
+        }
+        canvas.drawPath(path, paint);
+      }
+    }
   }
 
   void _paintWindow(Canvas canvas) {

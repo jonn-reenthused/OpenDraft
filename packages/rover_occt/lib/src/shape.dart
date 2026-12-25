@@ -279,9 +279,13 @@ final class OcctShape implements Finalizable {
   /// cones/cylinders, spheres, tori; straight and ellipse edges). Throws
   /// [SatException] for anything outside the subset and [OcctException] when
   /// the build fails.
-  static OcctShape fromSat(String sat) {
+  static OcctShape fromSat(String sat) => fromSatFile(SatFile.parse(sat));
+
+  /// Builds a shape from an already-parsed [SatFile] (e.g. one decoded from
+  /// an ASM binary stream). Same failures as [fromSat].
+  static OcctShape fromSatFile(SatFile f) {
     OcctKernel.require();
-    final ir = SatFile.parse(sat).toShapeIr().toNativeUtf8();
+    final ir = f.toShapeIr().toNativeUtf8();
     try {
       return _check(b.rv_sat(ir));
     } finally {

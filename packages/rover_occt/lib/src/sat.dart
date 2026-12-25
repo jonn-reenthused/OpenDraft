@@ -48,6 +48,26 @@ final class SatFile {
   final Map<int, SatRecord> records;
   SatFile(this.version, this.records);
 
+  /// One [SatFile] per `body` record — its stream index plus the records
+  /// reachable from it, so [toShapeIr] sees exactly one body.
+  List<(int, SatFile)> bodies() {
+    final ids = [for (final r in records.values) if (r.type == 'body') r.index];
+    return [
+      for (final b in ids) (b, SatFile(version, {for (final i in _reachable(b)) i: records[i]!}))
+    ];
+  }
+
+  Set<int> _reachable(int root) {
+    final seen = <int>{root};
+    final work = [root];
+    while (work.isNotEmpty) {
+      for (final ref in records[work.removeLast()]?.refs ?? const <int>[]) {
+        if (ref >= 0 && records.containsKey(ref) && seen.add(ref)) work.add(ref);
+      }
+    }
+    return seen;
+  }
+
   static final _numRe = RegExp(r'^[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$');
 
   static List<SatToken> _tokenize(String rec) {

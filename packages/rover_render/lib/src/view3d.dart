@@ -578,17 +578,29 @@ double _segDist(Offset p, Offset a, Offset b) {
 /// Exposes Float64List for callers building GPU buffers.
 Float64List positionsOf(Mesh3 m) => m.positions;
 
+/// The osnap mode a grip kind snaps as: corners are endpoints, edge
+/// centres midpoints, face centres centre points, anything else a node.
+OsnapMode grip3Mode(Grip3Kind? k) => switch (k) {
+      Grip3Kind.corner => OsnapMode.endpoint,
+      Grip3Kind.edge => OsnapMode.midpoint,
+      Grip3Kind.face => OsnapMode.center,
+      Grip3Kind.point => OsnapMode.node,
+      _ => OsnapMode.endpoint,
+    };
+
 /// Nearest 3D grip of any entity within [tolerancePx] of the screen point
 /// [at]: solid corners, edge centres and face centres (any entity's
 /// [Entity.gripPoints3]). Keeps real Z — the 3D-snap side of grip-based
-/// alignment. The entity under grip-edit ([exclude]) is skipped so a
-/// dragged solid doesn't snap to itself.
+/// alignment. Grips whose mapped [OsnapMode] isn't in [modes] are skipped.
+/// The entity under grip-edit ([exclude]) is skipped so a dragged solid
+/// doesn't snap to itself.
 (Vec3, OsnapMode, Handle)? gripSnap3d(
   Drawing d,
   ProjectedViewTransform view,
   Offset at, {
   Handle? space,
   Handle? exclude,
+  Set<OsnapMode>? modes,
   double tolerancePx = 10,
 }) {
   Vec3? best;
@@ -600,17 +612,14 @@ Float64List positionsOf(Mesh3 m) => m.positions;
     final gs = e.gripPoints3;
     final ks = e.gripKinds3;
     for (var i = 0; i < gs.length; i++) {
+      final m = grip3Mode(ks == null ? null : ks[i]);
+      if (modes != null && !modes.contains(m)) continue;
       final dist = (view.worldToScreen3(gs[i]) - at).distance;
       if (dist <= bestD) {
         bestD = dist;
         best = gs[i];
         hit = e.handle;
-        mode = switch (ks == null ? null : ks[i]) {
-          Grip3Kind.corner => OsnapMode.endpoint,
-          Grip3Kind.edge => OsnapMode.midpoint,
-          Grip3Kind.face => OsnapMode.center,
-          _ => OsnapMode.endpoint,
-        };
+        mode = m;
       }
     }
   }

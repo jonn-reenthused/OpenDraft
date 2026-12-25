@@ -118,13 +118,14 @@ class _CadViewportState extends State<CadViewport> {
     };
     // 3D object snap: nearest entity grip (corner, edge centre, face
     // centre) under the pointer, keeping its real Z.
-    s.snap3d = () {
+    s.snap3d = (modes) {
       final v = _v3;
       final at = _lastPointer;
       if (v == null || at == null) return null;
       return gripSnap3d(s.drawing, v, at,
           space: s.space,
           exclude: s.snap3dExclude,
+          modes: modes,
           tolerancePx: s.settings.aperturePixels.toDouble());
     };
   }
