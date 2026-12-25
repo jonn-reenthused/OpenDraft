@@ -17,3 +17,4 @@ export 'src/registry.dart';
 export 'src/selection.dart';
 export 'src/session.dart';
 export 'src/settings.dart';
+export 'src/tooling.dart';

@@ -43,9 +43,10 @@ import 'xdata.dart';
 ///   probe point (so the plane tracks the face), + n FaceProbes.
 /// - `mitre`: px py pz nx ny nz side angleDeg — the blade plane + kept side
 ///   (absolute, like `slice`); angleDeg is display-only.
-/// - `drill`: dia depth major pitch ox oy oz FaceProbe — bit diameter,
-///   depth (0 = through), thread spec (0 = untapped), the hole point as an
-///   offset from the probe point, + FaceProbe anchoring the face.
+/// - `drill`: dia depth major pitch ax ay az ox oy oz FaceProbe — bit
+///   diameter, depth (0 = through), thread spec (0 = untapped), the drill
+///   axis (tilted off the face normal for angled holes), the hole point as
+///   an offset from the probe point, + FaceProbe anchoring the face.
 /// - `route`: dia depth FaceProbe a1 a2 a3 b1 b2 b3 — bit diameter, depth,
 ///   the FaceProbe anchoring the face, + channel end offsets from its point.
 class FeatureRecipe {

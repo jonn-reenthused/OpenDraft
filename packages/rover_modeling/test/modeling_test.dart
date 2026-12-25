@@ -364,7 +364,7 @@ void main() {
     expect(vol(solids().single), closeTo(1000 - 216, 1e-3), reason: 'wall 2 -> 6^3 cavity');
     // SLICE 'Both' produces two slice features sharing one consumed source.
     await s.script(['BOX', '20,0', '30,10', '10']);
-    await s.script(['SLICE', '25,5', '', 'XY', '0,0,5', 'Both']);
+    await s.script(['SLICE', '25,5', '', 'XY', '0,0,5', 'Both', 'Cut']);
     final halves = solids().where((e) => featureRecipe(e)?.op == 'slice').toList();
     expect(halves, hasLength(2));
     for (final h in halves) {
@@ -404,7 +404,7 @@ void main() {
 
   test('failed regeneration marks feat.err and recovers', () async {
     await s.script(['BOX', '0,0', '10,10', '10']);
-    await s.script(['SLICE', '5,5', '', 'XY', '0,0,5', 'Both']);
+    await s.script(['SLICE', '5,5', '', 'XY', '0,0,5', 'Both', 'Cut']);
     final halves = solids().where((e) => featureRecipe(e)?.op == 'slice').toList();
     expect(halves, hasLength(2));
     // Shrink the source below the cutting plane: the top half can't
@@ -421,6 +421,28 @@ void main() {
     for (final h in solids().where((e) => featureRecipe(e)?.op == 'slice')) {
       expect(vol(h), closeTo(500, 1e-3));
     }
+  }, skip: skip);
+
+  test('slice gadget: flip, typed offset, default plane', () async {
+    await s.script(['BOX', '0,0', '10,10', '10']);
+    // Cube: default plane bisects the longest axis (x tie-break) at the
+    // center; the centroid side wins, so the +x half stays.
+    await s.script(['SLICE', 'L', '', 'Cut']);
+    expect(solids(), hasLength(1));
+    expect(vol(solids().single), closeTo(500, 1e-3));
+    expect(solids().single.bbox3.min.x, closeTo(5, 1e-6));
+    // Flip keeps the other half.
+    await s.script(['BOX', '20,0', '30,10', '10']);
+    await s.script(['SLICE', 'L', '', 'Flip', 'Cut']);
+    final h2 = solids().last;
+    expect(vol(h2), closeTo(500, 1e-3));
+    expect(h2.bbox3.max.x, closeTo(25, 1e-6));
+    // A YZ keyword plane then a typed number slides it along the normal.
+    await s.script(['BOX', '40,0', '50,10', '10']);
+    await s.script(['SLICE', 'L', '', 'YZ', '40,0,0', '2', 'Cut']);
+    final h3 = solids().last;
+    expect(vol(h3), closeTo(800, 1e-3), reason: 'x 42..50 kept');
+    expect(h3.bbox3.min.x, closeTo(42, 1e-6));
   }, skip: skip);
 
   test('moveface records a regenerating feature', () async {
@@ -469,28 +491,35 @@ void main() {
     await s.script(['BOX', '0,0', '10,10', '10']);
     // Face = top; edge = the y=0 silhouette; blade at 45° removes the
     // x−y>5 corner wedge (a 5·5·10/2 triangular prism).
-    await s.script(['MITRE', '5,5', '5,0', '', '45']);
+    await s.script(['MITRE', '5,5', '5,0', '45', 'Cut']);
     expect(solids(), hasLength(1));
     expect(featureRecipe(solids().single)?.op, 'mitre');
     expect(vol(solids().single), closeTo(875, 1e-3));
     // A second mitre on the opposite corner halves the top again.
-    await s.script(['MITRE', '5,5', '5,10', '', '45']);
+    await s.script(['MITRE', '5,5', '5,10', 'Angle', '45', 'Cut']);
     expect(vol(solids().single), closeTo(750, 1e-3));
+  }, skip: skip);
+
+  test('mitre: reposition click and Flip keeps the other side', () async {
+    await s.script(['BOX', '0,0', '10,10', '10']);
+    // Same wedge as above, but flipped: the small corner is kept.
+    await s.script(['MITRE', '5,5', '5,0', 'Flip', '45', 'Cut']);
+    expect(vol(solids().single), closeTo(125, 1e-3));
   }, skip: skip);
 
   test('drillpress: bit depth, through, thread, regen', () async {
     await s.script(['BOX', '0,0', '20,20', '10']);
-    // Ø6 × 4 deep into the top face.
-    await s.script(['DRILLPRESS', '5,5', '', '6', '4']);
+    // Ø6 × 4 deep into the top face — bit via keyword, depth via keyword.
+    await s.script(['DRILLPRESS', '5,5', 'Bit', '6', 'Depth', '4', 'Drill']);
     expect(solids(), hasLength(1));
     expect(featureRecipe(solids().single)?.op, 'drill');
     expect(vol(solids().single), closeTo(4000 - math.pi * 9 * 4, 1e-3));
-    // Nudge + through: hole Ø2 at (15,15) all the way down.
-    await s.script(['DRILLPRESS', '13,15', 'X', '2', '', '2', 'Through']);
+    // Reposition by clicking, a bare number is the bit size, Through.
+    await s.script(['DRILLPRESS', '13,15', '15,15', '2', 'Through', 'Drill']);
     expect(vol(solids().single), closeTo(4000 - math.pi * (9 * 4 + 1 * 10), 1e-3));
     // Thread M6 picks the Ø5 tap drill and drops a cosmetic circle.
     final n0 = d.modelSpaceEntities.whereType<CircleEntity>().length;
-    await s.script(['DRILLPRESS', '15,5', '', 'Thread', 'M6', 'Through']);
+    await s.script(['DRILLPRESS', '15,5', 'Thread', 'M6', 'Through', '']);
     expect(vol(solids().single), closeTo(4000 - math.pi * (9 * 4 + 10 + 6.25 * 10), 1e-3));
     expect(d.modelSpaceEntities.whereType<CircleEntity>(), hasLength(n0 + 1));
     // Regen: the hole positions track the face when the source box grows;
@@ -503,10 +532,28 @@ void main() {
     expect(vol(solids().single), closeTo(8000 - math.pi * (9 * 4 + 20 + 6.25 * 20), 1e-3));
   }, skip: skip);
 
+  test('drillpress: tilted hole stores the axis and regenerates', () async {
+    await s.script(['BOX', '0,0', '10,10', '10']);
+    // Tilt 45° toward +x: the hole pierces the top and exits the +x wall.
+    await s.script(['DRILLPRESS', '5,5', 'Tilt', '45', '9,5', 'Drill']);
+    final r = featureRecipe(solids().single)!;
+    expect(r.op, 'drill');
+    final axis = Vec3(r.params[4], r.params[5], r.params[6]).normalized;
+    expect(axis.x, closeTo(math.sqrt(0.5), 1e-9));
+    expect(axis.y, closeTo(0, 1e-9));
+    expect(axis.z, closeTo(-math.sqrt(0.5), 1e-9));
+    expect(vol(solids().single), inInclusiveRange(600, 1000 - math.pi * 9 * 5));
+    // The tilted hole still cuts when the source box grows taller.
+    final src = d.modelSpaceEntities.where((e) => featureRecipe(e)?.op == 'box').single;
+    await s.script(['EDITFEATURE', 'Handle', src.handle.hex, '10', '10', '20']);
+    expect(featureError(solids().single), isNull);
+    expect(vol(solids().single), lessThan(2000 - math.pi * 9 * 5));
+  }, skip: skip);
+
   test('router: flat-bottom channel across a face', () async {
     await s.script(['BOX', '0,0', '10,10', '10']);
     // Ø4 bit, 3 deep, from (2,5) to (8,5) — a 4×3×6 slot.
-    await s.script(['ROUTER', '5,5', '2,5', '8,5', '4', '3']);
+    await s.script(['ROUTER', '5,5', 'Start', '2,5', 'End', '8,5', 'Bit', '4', 'Depth', '3', 'Route']);
     expect(solids(), hasLength(1));
     expect(featureRecipe(solids().single)?.op, 'route');
     expect(vol(solids().single), closeTo(1000 - 4 * 3 * 6, 1e-3));
@@ -547,7 +594,7 @@ void main() {
     expect(vol(solids().last), closeTo(1000 - 512, 1e-3));
     // SLICE: cut a cube at z=5 keeping both halves.
     await s.script(['BOX', '20,50', '30,60', '10']);
-    await s.script(['SLICE', 'L', '', 'XY', '0,0,5', 'Both']);
+    await s.script(['SLICE', 'L', '', 'XY', '0,0,5', 'Both', 'Cut']);
     expect(solids().length, greaterThanOrEqualTo(4), reason: 'both halves kept');
     for (final half in solids().sublist(solids().length - 2)) {
       expect(vol(half), closeTo(500, 1e-6));
@@ -839,16 +886,16 @@ void main() {
 
   test('section plane: create with keep side, toggle, move', () async {
     await s.script(['BOX', '0,0', '10,10', '10']);
-    // XY plane through z=5, keeping +Z.
-    await s.script(['SECTIONPLANE', 'XY', '0,0,5', '0,0,10']);
+    // XY plane through z=5; the gadget's +normal side keeps +Z.
+    await s.script(['SECTIONPLANE', 'XY', '0,0,5', 'Plane']);
     var p = d.modelSpaceEntities.whereType<SectionPlaneEntity>().single;
     expect(p.normal.equals(Vec3.unitZ, 1e-9), isTrue);
     expect(p.clipPlane.origin.z, closeTo(5, 1e-9));
     expect(keptByPlanes(const Vec3(5, 5, 8), [p.clipPlane]), isTrue);
     expect(keptByPlanes(const Vec3(5, 5, 2), [p.clipPlane]), isFalse);
 
-    // Keep-side flip: picking below the plane keeps -Z.
-    await s.script(['SECTIONPLANE', 'XY', '0,0,3', '0,0,-10']);
+    // Keep-side flip: Flip keeps -Z.
+    await s.script(['SECTIONPLANE', 'XY', '0,0,3', 'Flip', 'Plane']);
     final planes = d.modelSpaceEntities.whereType<SectionPlaneEntity>().toList();
     expect(planes, hasLength(2));
     expect(planes[1].normal.equals(const Vec3(0, 0, -1), 1e-9), isTrue);

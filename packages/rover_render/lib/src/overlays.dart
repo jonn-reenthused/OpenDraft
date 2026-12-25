@@ -5,6 +5,7 @@ import 'package:rover_geometry/rover_geometry.dart';
 
 import 'entity_paths.dart';
 import 'gizmo.dart';
+import 'tool_gizmo.dart';
 import 'view3d.dart';
 import 'view_transform.dart';
 
@@ -31,6 +32,10 @@ class OverlayPainter extends CustomPainter {
   /// The move/rotate gadget drawn on the current selection.
   final TransformGizmo? gizmo;
 
+  /// A command-installed virtual-tool gadget (e.g. the drill press),
+  /// painted over the model while its prompt runs.
+  final ToolGizmo? tool;
+
   OverlayPainter(
       {required this.session,
       required this.view,
@@ -38,6 +43,7 @@ class OverlayPainter extends CustomPainter {
       this.paper = false,
       this.extra = const [],
       this.gizmo,
+      this.tool,
       super.repaint});
 
   @override
@@ -53,6 +59,7 @@ class OverlayPainter extends CustomPainter {
     gizmo
       ?..update(session, view)
       ..paint(canvas, view, session, mouse);
+    tool?.paint(canvas, view, mouse);
     _paintPreview(canvas);
     _paintWindow(canvas);
     _paintSnap(canvas);

@@ -8,6 +8,7 @@ import 'input_parser.dart';
 import 'observable.dart';
 import 'osnap.dart';
 import 'registry.dart';
+import 'tooling.dart';
 import 'selection.dart';
 import 'settings.dart';
 
@@ -252,6 +253,19 @@ class CommandSession with Observable {
       notifyListeners();
     }
   }
+
+  /// A virtual-tool model (drill press, saw, ...) a running command has
+  /// installed so the viewport can show its gadget and ghost preview.
+  /// Cleared when the command finishes or is cancelled.
+  VirtualTool? get tool => _tool;
+  set tool(VirtualTool? v) {
+    if (!identical(v, _tool)) {
+      _tool = v;
+      notifyListeners();
+    }
+  }
+
+  VirtualTool? _tool;
 
   /// The block definition being edited in the block editor, or `null`.
   BlockDef? get editingBlock {

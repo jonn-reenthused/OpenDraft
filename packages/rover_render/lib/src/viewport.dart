@@ -12,6 +12,7 @@ import 'package:rover_geometry/rover_geometry.dart';
 import 'entity_paths.dart';
 import 'gizmo.dart';
 import 'overlays.dart';
+import 'tool_gizmo.dart';
 import 'rasters.dart';
 import 'renderer.dart';
 import 'view_controller.dart';
@@ -120,6 +121,16 @@ class _CadViewportState extends State<CadViewport> {
   late Scene3DRenderer _scene3d;
   late GpuScene3DRenderer _gpu3d;
   final _gizmo = TransformGizmo();
+  ToolGizmo? _toolG;
+
+  /// The gadget for [CommandSession.tool], rebuilt when a command installs
+  /// or replaces its virtual-tool model.
+  ToolGizmo? _toolGizmo() {
+    final t = widget.session.tool;
+    if (t == null) return _toolG = null;
+    if (_toolG?.tool == t) return _toolG;
+    return _toolG = toolGizmoFor(t);
+  }
 
   void _detach() {
     _sub?.cancel();
@@ -145,6 +156,7 @@ class _CadViewportState extends State<CadViewport> {
     _drawingTick.dispose();
     _mouse.dispose();
     _gizmo.dispose();
+    _toolG?.dispose();
     super.dispose();
   }
 
@@ -182,8 +194,12 @@ class _CadViewportState extends State<CadViewport> {
     _mouse.value = local;
     _lastPointer = local;
     if (_gizmo.dragging) return;
+    final tg = _toolGizmo();
+    tg?.hover(local, _view);
     _gizmo.hover(local, widget.session, _view);
-    widget.session.hover3(_pointerWorld(local), _view.pixelSize);
+    // While a tool owns the pointer, osnap markers would land on UCS-plane
+    // projections — skip them.
+    if (tg == null) widget.session.hover3(_pointerWorld(local), _view.pixelSize);
   }
 
   void _onDown(PointerDownEvent e) {
@@ -204,6 +220,19 @@ class _CadViewportState extends State<CadViewport> {
       return;
     }
     if (e.buttons & kPrimaryMouseButton != 0) {
+      final tg = _toolGizmo();
+      if (tg != null) {
+        final h = tg.hitAt(e.localPosition, _view);
+        if (h != null) {
+          tg.begin(h, e.localPosition, _view);
+        } else {
+          // The tool owns the pointer while it's installed: a click off the
+          // handles repositions it on the face rather than resolving the
+          // pending prompt with a UCS-plane/snapped point.
+          tg.tap(e.localPosition, widget.session, _view);
+        }
+        return;
+      }
       if (_gizmo.hitAt(e.localPosition, widget.session, _view) case final h?) {
         _gizmo.begin(h, e.localPosition, widget.session, _view);
         return;
@@ -214,6 +243,11 @@ class _CadViewportState extends State<CadViewport> {
   }
 
   void _onMove(PointerMoveEvent e) {
+    if (_toolGizmo()?.dragging == true) {
+      _mouse.value = e.localPosition;
+      _toolG!.dragTo(e.localPosition, _view);
+      return;
+    }
     if (_gizmo.dragging) {
       _mouse.value = e.localPosition;
       _gizmo.dragTo(e.localPosition, widget.session, _view);
@@ -282,6 +316,7 @@ class _CadViewportState extends State<CadViewport> {
             onPointerUp: (_) {
               _panning = false;
               _orbiting = false;
+              _toolG?.end();
               _gizmo.end(widget.session);
             },
             onPointerSignal: _onScroll,
@@ -314,7 +349,8 @@ class _CadViewportState extends State<CadViewport> {
                           mouse: _mouse.value,
                           paper: widget.controller.isPaper,
                           extra: widget.overlays,
-                          gizmo: _gizmo),
+                          gizmo: _gizmo,
+                          tool: _toolGizmo()),
                     ),
                   ),
                 ),
