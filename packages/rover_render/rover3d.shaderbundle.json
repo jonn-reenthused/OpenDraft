@@ -1,0 +1,4 @@
+{
+  "MeshVertex": { "type": "vertex", "file": "shaders/mesh.vert" },
+  "MeshFragment": { "type": "fragment", "file": "shaders/mesh.frag" }
+}

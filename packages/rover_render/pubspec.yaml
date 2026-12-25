@@ -1,0 +1,29 @@
+name: rover_render
+description: "Flutter viewport and entity rendering for OpenDraft."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dependencies:
+  flutter:
+    sdk: flutter
+  rover_geometry:
+    path: ../rover_geometry
+  rover_document:
+    path: ../rover_document
+  rover_commands:
+    path: ../rover_commands
+  flutter_gpu:
+    sdk: flutter
+  flutter_gpu_shaders: 0.5.3
+  hooks: ^2.0.0
+  vector_math: ^2.1.4
+dev_dependencies:
+  lints: ^6.1.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  assets:
+    - build/shaderbundles/rover3d.shaderbundle

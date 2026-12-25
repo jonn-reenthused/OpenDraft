@@ -1,0 +1,15 @@
+name: rover_dxf
+description: "DXF reader/writer for OpenDraft."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dependencies:
+  rover_geometry:
+    path: ../rover_geometry
+  rover_document:
+    path: ../rover_document
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.29.0

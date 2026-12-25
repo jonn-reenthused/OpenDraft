@@ -1,0 +1,22 @@
+name: rover_lua
+description: "Lua 5.4 plugin runtime for OpenDraft."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dependencies:
+  rover_geometry:
+    path: ../rover_geometry
+  rover_document:
+    path: ../rover_document
+  rover_commands:
+    path: ../rover_commands
+  ffi: ^2.1.0
+  path: ^1.9.0
+  hooks: ^2.0.0
+  code_assets: ^2.0.0
+  native_toolchain_c: ^0.19.0
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.29.0

@@ -1,0 +1,8 @@
+# Sample OpenDraft plugin.
+name = "hello_star"
+version = "1.0.0"
+api_version = 1
+description = "Draws star polylines and reports drawing statistics."
+author = "OpenDraft"
+permissions = ["commands", "document.read", "document.write"]
+main = "main.lua"

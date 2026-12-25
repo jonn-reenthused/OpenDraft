@@ -1,0 +1,31 @@
+name: opendraft_workspace
+publish_to: none
+environment:
+  sdk: ^3.10.0
+workspace:
+  - apps/opendraft
+  - packages/rover_geometry
+  - packages/rover_document
+  - packages/rover_dxf
+  - packages/rover_commands
+  - packages/rover_render
+  - packages/rover_lua
+  - packages/rover_storage
+  - packages/rover_plot
+  - packages/rover_constraints
+  - packages/rover_occt
+  - packages/rover_modeling
+dev_dependencies:
+  lints: ^6.1.0
+
+# Transitive dependencies of pdfrx pinned to releases at least 7 days old
+# (supply-chain policy). Remove once newer versions have aged.
+dependency_overrides:
+  jni: 1.2.1
+  jni_flutter: 1.1.0
+  jni_util: 1.0.0
+  path_provider: 2.1.6
+  path_provider_android: 2.3.1
+  path_provider_foundation: 2.6.0
+  path_provider_linux: 2.2.2
+  path_provider_windows: 2.3.0

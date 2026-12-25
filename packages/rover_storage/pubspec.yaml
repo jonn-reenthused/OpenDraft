@@ -1,0 +1,20 @@
+name: rover_storage
+description: "Drawing storage abstraction for OpenDraft."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dependencies:
+  rover_geometry:
+    path: ../rover_geometry
+  rover_document:
+    path: ../rover_document
+  rover_dxf:
+    path: ../rover_dxf
+  path: ^1.9.0
+dev_dependencies:
+  rover_commands:
+    path: ../rover_commands
+  lints: ^6.1.0
+  test: ^1.29.0

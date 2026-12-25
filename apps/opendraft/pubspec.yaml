@@ -1,0 +1,52 @@
+name: opendraft
+description: "OpenDraft - AutoCAD-compatible CAD and drafting for desktop."
+publish_to: 'none'
+version: 0.1.0+1
+resolution: workspace
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.0.0
+  file_selector: ^1.0.3
+  path: ^1.9.0
+  rover_geometry:
+    path: ../../packages/rover_geometry
+  rover_document:
+    path: ../../packages/rover_document
+  rover_dxf:
+    path: ../../packages/rover_dxf
+  rover_commands:
+    path: ../../packages/rover_commands
+  rover_render:
+    path: ../../packages/rover_render
+  rover_lua:
+    path: ../../packages/rover_lua
+  rover_storage:
+    path: ../../packages/rover_storage
+  rover_plot:
+    path: ../../packages/rover_plot
+  rover_constraints:
+    path: ../../packages/rover_constraints
+  rover_modeling:
+    path: ../../packages/rover_modeling
+  rover_occt:
+    path: ../../packages/rover_occt
+  pdfrx: 3.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  lints: ^6.1.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon.png
+    - plugins/
+    - plugins/hello_star/

@@ -1,0 +1,174 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  test:
+    name: Analyze & test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Pinned: the Flutter GPU API used by the 3D viewport is a preview.
+          flutter-version: 3.47.9
+          cache: true
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libgl1-mesa-dev
+      - name: Cache OpenCascade
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/opendraft
+          key: occt-8.0.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_occt.sh') }}
+      - name: Build OpenCascade (static, cached)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tools/build_occt.sh
+      - run: flutter pub get
+      - run: flutter analyze
+      - name: Pure Dart package tests
+        shell: bash
+        run: |
+          for p in rover_geometry rover_document rover_dxf rover_commands rover_storage rover_lua rover_plot rover_constraints rover_occt rover_modeling; do
+            (cd packages/$p && dart test) || exit 1
+          done
+      - name: Flutter tests
+        shell: bash
+        run: |
+          (cd packages/rover_render && flutter test)
+          (cd apps/opendraft && flutter test)
+      - name: Upload golden diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diffs-${{ matrix.os }}
+          path: |
+            packages/rover_render/test/failures/
+            apps/opendraft/test/failures/
+          if-no-files-found: ignore
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: test
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux }
+          - { os: macos-latest, target: macos }
+          - { os: windows-latest, target: windows }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Pinned: the Flutter GPU API used by the 3D viewport is a preview.
+          flutter-version: 3.47.9
+          cache: true
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libgl1-mesa-dev
+      - name: Cache OpenCascade
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/opendraft
+          key: occt-8.0.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_occt.sh') }}
+      - name: Build OpenCascade (static, cached)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tools/build_occt.sh
+      - run: flutter pub get
+      - name: Bump version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF#refs/tags/v}"
+          else
+            V=$(sed -n -E 's/^version: ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' apps/opendraft/pubspec.yaml)
+          fi
+          echo "APP_VERSION=$V" >> "$GITHUB_ENV"
+          sed -i.bak -E "s/^version: .*/version: $V+${{ github.run_number }}/" apps/opendraft/pubspec.yaml
+          grep '^version:' apps/opendraft/pubspec.yaml
+      - name: Build app
+        working-directory: apps/opendraft
+        run: flutter build ${{ matrix.target }} --release
+      - name: Package binary (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          stage="opendraft-${APP_VERSION}-linux"
+          mkdir -p "$stage"
+          cp -a apps/opendraft/build/linux/x64/release/bundle/. "$stage/"
+          cp LICENSE README.md "$stage/"
+          zip -qr "opendraft-${APP_VERSION}-linux.zip" "$stage"
+      - name: Package binary (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          stage="opendraft-${APP_VERSION}-macos"
+          mkdir -p "$stage"
+          cp -a apps/opendraft/build/macos/Build/Products/Release/OpenDraft.app "$stage/"
+          cp LICENSE README.md "$stage/"
+          ditto -c -k --sequesterRsrc --keepParent "$stage" "opendraft-${APP_VERSION}-macos.zip"
+      - name: Package binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "opendraft-${env:APP_VERSION}-windows"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -Recurse "apps/opendraft/build/windows/x64/runner/Release/*" $stage
+          Copy-Item LICENSE, README.md $stage
+          Compress-Archive -Path $stage -DestinationPath "opendraft-${env:APP_VERSION}-windows.zip"
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: opendraft-${{ env.APP_VERSION }}-${{ matrix.target }}
+          path: opendraft-${{ env.APP_VERSION }}-${{ matrix.target }}.*
+      - name: Attach binary to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: opendraft-${{ env.APP_VERSION }}-${{ matrix.target }}.*
+          fail_on_unmatched_files: true
+      - name: Integration test (macOS)
+        if: runner.os == 'macOS'
+        working-directory: apps/opendraft
+        run: flutter test integration_test -d macos
+
+  release:
+    name: Release
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: opendraft-*
+          merge-multiple: true
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(ls opendraft-*-linux.zip | sed -E 's/opendraft-(.*)-linux\.zip/\1/')
+          TAG="v${V}-b${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" opendraft-*.zip \
+            --target "$GITHUB_SHA" \
+            --title "OpenDraft $TAG" \
+            --notes "Automated build of ${GITHUB_SHA}." \
+            --prerelease

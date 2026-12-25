@@ -1,0 +1,17 @@
+name: rover_plot
+description: "Plotting (PDF/SVG output) for OpenDraft."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dependencies:
+  rover_geometry:
+    path: ../rover_geometry
+  rover_document:
+    path: ../rover_document
+  rover_commands:
+    path: ../rover_commands
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.29.0
