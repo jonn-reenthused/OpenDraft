@@ -162,6 +162,11 @@ class Solid3dEntity extends Entity {
   Entity? moveGrip3(int index, Vec3 to) =>
       transform3(Matrix4.translation(to - gripPoints3[index]));
 
+  /// The real 3D feature edges — the ghost shown while a grip drags.
+  @override
+  List<List<Vec3>> get previewCurves3 =>
+      mesh.edges.isNotEmpty ? mesh.edges : super.previewCurves3;
+
   @override
   Map<String, String> describe() {
     final b = mesh.bbox;
@@ -217,6 +222,10 @@ class MeshEntity extends Entity {
   @override
   Entity? moveGrip3(int index, Vec3 to) =>
       transform3(Matrix4.translation(to - gripPoints3[index]));
+
+  @override
+  List<List<Vec3>> get previewCurves3 => displayEdges;
+
   @override
   Map<String, String> describe() => {
         'vertices': '${mesh.vertexCount}',
@@ -285,6 +294,9 @@ class SectionPlaneEntity extends Entity {
   @override
   Entity? moveGrip3(int index, Vec3 to) =>
       transform3(Matrix4.translation(to - gripPoints3[index]));
+
+  @override
+  List<List<Vec3>> get previewCurves3 => [quadPoints];
 
   @override
   Map<String, String> describe() => {

@@ -63,6 +63,9 @@ enum GizmoMode { none, move, rotate }
 
 typedef PreviewBuilder = List<Curve2> Function(Vec3 cursor);
 
+/// Builds world-space preview polylines for a cursor position (3D views).
+typedef PreviewBuilder3 = List<List<Vec3>> Function(Vec3 cursor);
+
 /// An outstanding request for user input.
 class Prompt {
   final PromptKind kind;
@@ -70,6 +73,7 @@ class Prompt {
   final List<String> keywords;
   final Vec3? base;
   final PreviewBuilder? preview;
+  final PreviewBuilder3? preview3;
   final String? defaultValue;
 
   /// For "opposite corner" prompts: the first window corner.
@@ -84,6 +88,7 @@ class Prompt {
       {this.keywords = const [],
       this.base,
       this.preview,
+      this.preview3,
       this.defaultValue,
       this.windowFrom,
       this.directDistance = true});
@@ -196,9 +201,10 @@ class CommandSession with Observable {
 
   /// Optional 3D object snap (installed by the 3D viewport): the nearest
   /// entity grip within pick tolerance of the pointer, keeping its real Z.
-  /// Called before the 2D osnap pass; `null` when not in a 3D view or no
-  /// grip is under the pointer.
-  (Vec3 point, OsnapMode mode, Handle entity)? Function()? snap3d;
+  /// Receives the enabled osnap modes for filtering (corner=END, edge
+  /// centre=MID, face centre=CEN, generic point=NODE). Called before the
+  /// 2D osnap pass; `null` when not in a 3D view or no grip qualifies.
+  (Vec3 point, OsnapMode mode, Handle entity)? Function(Set<OsnapMode> modes)? snap3d;
 
   /// Entity excluded from [snap3d] — the solid whose grip is being dragged.
   Handle? snap3dExclude;
@@ -220,6 +226,7 @@ class CommandSession with Observable {
   Vec3? _cursor;
   SnapResult? _snap;
   List<Curve2> _preview = const [];
+  List<List<Vec3>> _preview3 = const [];
   double pixelSize = 1;
   Vec2? _idleWindowFrom;
   Set<OsnapMode>? _oneShot;
@@ -249,6 +256,9 @@ class CommandSession with Observable {
   Vec3? get cursor => _cursor;
   SnapResult? get snap => _snap;
   List<Curve2> get preview => _preview;
+
+  /// The pending prompt's 3D preview polylines (world space).
+  List<List<Vec3>> get preview3 => _preview3;
   Set<Handle> get selection => Set.unmodifiable(_selection);
   Set<Handle> get highlighted => {..._selection, ..._collecting};
   bool get isIdle => _active == null;
@@ -429,7 +439,7 @@ class CommandSession with Observable {
     if (modes.isNotEmpty) {
       // 3D grip snap first: keeps the real Z so solids can be aligned
       // vertically, not just in plan.
-      if (snap3d?.call() case final s3?) {
+      if (snap3d?.call(modes) case final s3?) {
         return SnapResult(s3.$1, mode: s3.$2, entity: s3.$3);
       }
     }
@@ -452,6 +462,7 @@ class CommandSession with Observable {
     _cursor = world;
     _snap = resolvePoint(world);
     _preview = _prompt?.preview?.call(_snap!.point) ?? const [];
+    _preview3 = _prompt?.preview3?.call(_snap!.point) ?? const [];
     notifyListeners();
   }
 
@@ -525,9 +536,10 @@ class CommandSession with Observable {
     final def = CommandDef('GRIPEDIT', (ctx) async {
       snap3dExclude = e.handle;
       try {
-        final r = await ctx.getPoint('Specify stretch point', base: base3, preview: (p) {
-          final moved = e.moveGrip3(index, p);
-          return moved == null ? const [] : drawing.curvesOf(moved);
+        final r = await ctx.getPoint('Specify stretch point', base: base3, preview3: (p) {
+          // World-space outline of the moved entity — in a 3D view this is
+          // the real solid ghost, not the plan-projected wireframe.
+          return e.moveGrip3(index, p)?.previewCurves3 ?? const [];
         });
         if (r is PointResult) {
           final moved = e.moveGrip3(index, r.point);
@@ -581,6 +593,7 @@ class CommandSession with Observable {
     final p = _prompt;
     _prompt = null;
     _preview = const [];
+    _preview3 = const [];
     p?._completer.completeError(const CommandCancelled());
     return _waitQuiet();
   }
@@ -590,6 +603,7 @@ class CommandSession with Observable {
     if (p == null) return Future.value();
     _prompt = null;
     _preview = const [];
+    _preview3 = const [];
     if (r is PointResult && p.kind == PromptKind.point) lastPoint = r.point;
     p._completer.complete(r);
     return _waitQuiet();
@@ -696,6 +710,7 @@ class CommandSession with Observable {
         _active = null;
         _prompt = null;
         _preview = const [];
+        _preview3 = const [];
         _collecting = {};
         _oneShot = null;
         notifyListeners();
@@ -710,6 +725,7 @@ class CommandSession with Observable {
     if (_cursor != null) {
       _snap = resolvePoint(_cursor!);
       _preview = p.preview?.call(_snap!.point) ?? const [];
+      _preview3 = p.preview3?.call(_snap!.point) ?? const [];
     }
     notifyListeners();
     _signalQuiet();
@@ -794,12 +810,14 @@ class CommandContext {
           {Vec3? base,
           List<String> keywords = const [],
           PreviewBuilder? preview,
+          PreviewBuilder3? preview3,
           String? defaultValue,
           bool directDistance = true}) =>
       session._request(Prompt(PromptKind.point, message,
           base: base,
           keywords: keywords,
           preview: preview,
+          preview3: preview3,
           defaultValue: defaultValue,
           directDistance: directDistance));
 

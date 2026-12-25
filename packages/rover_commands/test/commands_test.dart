@@ -425,20 +425,33 @@ void main() {
     });
 
     test('3D grip edit translates a solid by its corner, keeping Z', () async {
+      const v0 = Vec3.zero, v1 = Vec3(10, 0, 0), v2 = Vec3(0, 10, 0), v3 = Vec3(0, 0, 10);
       final box = Mesh3.fromTriangles(
-          [Vec3.zero, const Vec3(10, 0, 0), const Vec3(0, 10, 0), const Vec3(0, 0, 10)],
-          const [0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+          [v0, v1, v2, v3],
+          const [0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3],
+          edges: const [
+            [v0, v1, v2, v0], [v0, v1, v3, v0], [v1, v2, v3, v1], [v0, v2, v3, v0],
+          ]);
       final e = d.transaction(
           (tx) => tx.add(Solid3dEntity(brep: 'b', localMesh: box)));
       s.select([e.handle]);
-      // No feature edges -> single bbox-centre grip.
-      expect(e.gripPoints3.single, e.bbox3.center);
+      expect(e.gripPoints3, isNotEmpty);
       s.startGripEdit(e, 0);
       expect(s.activeCommand?.name, 'GRIPEDIT');
+      // While the drag point is pending the ghost is the 3D outline, not
+      // the plan-projected wireframe.
+      while (s.prompt == null) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      s.hover3(const Vec3(30, 40, 20), 0.1);
+      expect(s.preview3, hasLength(4));
+      expect(s.preview, isEmpty);
       await s.script(['30,40,20']);
       final moved = d[e.handle]! as Solid3dEntity;
-      expect(moved.bbox3.center, closeVec3(const Vec3(30, 40, 20)));
-      expect(moved.bbox3.min.z, closeTo(20 - e.bbox3.center.z, 1e-9));
+      // Grip 0 is corner (0,0,0): it lands on the drop point, so the
+      // tetra's min corner is the drop and the centre keeps Z.
+      expect(moved.bbox3.min, closeVec3(const Vec3(30, 40, 20)));
+      expect(moved.bbox3.center, closeVec3(const Vec3(35, 45, 25)));
     });
 
     test('LIST and DIST report values', () async {

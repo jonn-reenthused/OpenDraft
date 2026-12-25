@@ -1,8 +1,12 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:rover_document/rover_document.dart';
 import 'package:rover_geometry/rover_geometry.dart';
+import 'package:rover_occt/rover_occt.dart';
+
+import 'convert.dart';
 
 /// Fusion 360 `.f3d` / `.f3z` mesh import via the OGS graphics cache.
 ///
@@ -171,6 +175,135 @@ List<Mesh3> decodeF3d(Uint8List bytes, {Units units = Units.unitless}) {
     }
   }
   return meshes;
+}
+
+/// Result of an `.f3d`/`.f3z` import: exact B-rep solids decoded from the
+/// ASM `Breps.BlobParts/*.smb` blobs when the kernel is available, plus
+/// display-cache meshes standing in for bodies the analytic subset can't
+/// carry (splines etc.) — or every body when no B-rep blob exists.
+final class F3dImport {
+  final List<Solid3dEntity> solids;
+  final List<Mesh3> meshes;
+
+  /// Bodies that produced neither a solid nor a matched mesh.
+  final int lost;
+  const F3dImport(this.solids, this.meshes, this.lost);
+}
+
+/// Decodes the `.smb` B-rep blobs of [bytes]; each becomes a world-space
+/// [Solid3dEntity] in [units]. Bodies whose geometry falls outside the
+/// analytic SAT subset (splines, intcurves) are collected for the OGS-mesh
+/// fallback and counted in [F3dImport.lost] when no mesh covers them.
+F3dImport decodeF3dBodies(Uint8List bytes, {EntityCommon common = const EntityCommon(), Units units = Units.unitless}) {
+  final solids = <Solid3dEntity>[];
+  final failedBoxes = <BBox3>[];
+  if (OcctKernel.available) {
+    // stream length × smb.scale → mm; ÷ mmPerUnits → drawing units
+    // (smb.scale is 10 for Fusion's centimetre streams, so cm → units).
+    for (final archive in _archives(bytes)) {
+      // `.smbh` blobs hold the same bodies plus rollback history — read them
+      // only when the archive carries no plain `.smb`.
+      final hasSmb = archive.files.any((f) =>
+          f.isFile && f.name.contains('Breps.BlobParts/') && f.name.toLowerCase().endsWith('.smb'));
+      for (final f in archive.files) {
+        if (!f.isFile || !f.name.contains('Breps.BlobParts/')) continue;
+        final base = f.name.split('/').last.toLowerCase();
+        if (hasSmb ? !base.endsWith('.smb') : !base.endsWith('.smbh')) continue;
+        final SmbFile smb;
+        try {
+          smb = decodeSmb(Uint8List.fromList(f.content as List<int>));
+        } on SatException {
+          continue;
+        }
+        for (final (bodyIndex, body) in smb.bodies()) {
+          final world = Matrix4.scaling(smb.scale / _mmPerUnits(units)) * _bodyMatrix(smb.bodyTransform(bodyIndex));
+          try {
+            var shape = OcctShape.fromSatFile(body);
+            if (world != Matrix4.identity()) shape = shape.transform(world);
+            solids.add(solidFromShape(shape, common: common));
+          } on Exception {
+            // Outside the analytic subset (spline surfaces, intcurve edges):
+            // fall back to a display-cache mesh matched by bounding box.
+            failedBoxes.add(_bodyBBox(body, world));
+          }
+        }
+      }
+    }
+  }
+  if (failedBoxes.isEmpty && solids.isNotEmpty) return F3dImport(solids, const [], 0);
+
+  // Coverage fallback: bodies that didn't decode claim the OGS body meshes
+  // whose boxes they best overlap; when no B-rep was usable at all, the OGS
+  // path is the whole import.
+  final meshes = decodeF3d(bytes, units: units);
+  final out = <Mesh3>[];
+  var lost = 0;
+  for (final box in failedBoxes) {
+    final pick = _bestOverlap(box, meshes);
+    if (pick == null) {
+      lost++;
+    } else {
+      meshes.remove(pick);
+      out.add(pick);
+    }
+  }
+  if (solids.isEmpty) out.addAll(meshes); // no B-rep at all: keep every mesh
+  return F3dImport(solids, out, lost);
+}
+
+Mesh3? _bestOverlap(BBox3 box, List<Mesh3> meshes) {
+  Mesh3? best;
+  var bestIoU = 0.0;
+  for (final m in meshes) {
+    final iou = _iou(box, m.bbox);
+    if (iou > bestIoU) {
+      bestIoU = iou;
+      best = m;
+    }
+  }
+  return bestIoU >= 0.1 ? best : null;
+}
+
+double _iou(BBox3 a, BBox3 b) {
+  final min = Vec3(math.max(a.min.x, b.min.x), math.max(a.min.y, b.min.y), math.max(a.min.z, b.min.z));
+  final max = Vec3(math.min(a.max.x, b.max.x), math.min(a.max.y, b.max.y), math.min(a.max.z, b.max.z));
+  final inter = math.max(0.0, max.x - min.x) * math.max(0.0, max.y - min.y) * math.max(0.0, max.z - min.z);
+  double vol(BBox3 x) => math.max(
+      (x.max.x - x.min.x) * (x.max.y - x.min.y) * (x.max.z - x.min.z), 1e-30);
+  final va = vol(a), vb = vol(b);
+  return inter / (va + vb - inter);
+}
+
+/// Local→world transform of a body's transform record: columns
+/// a[0..2],a[3..5],a[6..8]; translation a[9..11]; uniform scale a[12].
+// ASM transform: a[0..8] 3×3 column-major block, a[9..11] translation,
+// a[12] uniform scale on the block (spec §5.2). Degenerate transforms
+// (zero scale or a collapsed axis) are ignored.
+Matrix4 _bodyMatrix(List<double>? t) {
+  if (t == null || t.length < 13) return Matrix4.identity();
+  final s = t[12];
+  // Reject degenerate transforms — a singular matrix sends OCCT's
+  // BRepBuilderAPI_Transform into an endless rebuild.
+  final det = t[0] * (t[4] * t[8] - t[5] * t[7]) - t[3] * (t[1] * t[8] - t[2] * t[7]) + t[6] * (t[1] * t[5] - t[2] * t[4]);
+  if (s == 0 || det.abs() < 1e-9) return Matrix4.identity();
+  return Matrix4([
+    s * t[0], s * t[1], s * t[2], 0,
+    s * t[3], s * t[4], s * t[5], 0,
+    s * t[6], s * t[7], s * t[8], 0,
+    t[9], t[10], t[11], 1,
+  ]);
+}
+
+/// Approximate world bbox of a decoded body — its vertex points under
+/// [m] (body transform + unit scale) — for OGS mesh matching.
+BBox3 _bodyBBox(SatFile body, Matrix4 m) {
+  var box = BBox3.empty;
+  for (final r in body.records.values) {
+    if (r.type != 'point') continue;
+    final n = r.nums;
+    if (n.length >= 3) box = box.include(m.transform(Vec3(n[0], n[1], n[2])));
+  }
+  return box;
 }
 
 /// `.f3d` is itself; `.f3z` archives hold member `.f3d` archives.

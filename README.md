@@ -15,10 +15,12 @@ An AutoCAD-compatible 2D/3D CAD and drafting package written in Flutter for macO
 Still in progress for Milestone 1: more import and export options. Done so far:
 SVG geometry import (`SVGIMPORT`), scaled image/PDF tracing underlays
 (`IMAGEATTACH`, `PDFATTACH` + `SCALE` `Reference`), 3MF meshes via
-`IMPORT3D`/`EXPORT3D`, and Fusion 360 `.f3d`/`.f3z` files via `IMPORT3D`
-(imports Fusion's cached display tessellation — files saved without a
-graphics cache are not readable; closed imported meshes are converted to
-real solids, so all solid commands work on them). Remaining: DWG read/write.
+`IMPORT3D`/`EXPORT3D`, ACIS/SASM `.sat`/`.smt` B-reps via `IMPORT3D` (one
+solid per body, analytic-geometry subset), and Fusion 360 `.f3d`/`.f3z`
+files via `IMPORT3D` — decoded from Fusion's ASM `Breps.BlobParts` streams
+into real B-rep solids (bodies using spline surfaces or intcurve edges fall
+back to the cached display tessellation, or are skipped when the file has no
+graphics cache). Remaining: DWG read/write.
 
 ## Status: Milestone 2 (in progress)
 
@@ -64,7 +66,8 @@ edge centre and face centre (meshes get bounding-box corners). Dragging a
 grip translates the solid by that anchor, and while dragging the drop point
 snaps to other entities' 3D grips — keeping real Z — so parts can be picked
 up by a corner and landed on a target vertex, edge midpoint or face centre.
-Grip snaps use the standard endpoint/midpoint/centre markers.
+Grip snaps report and respect the standard endpoint/midpoint/centre/node
+osnap modes.
 
 ## Writing a plugin
 

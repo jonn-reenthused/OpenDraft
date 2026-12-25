@@ -211,9 +211,14 @@ void main() {
     expect(made, hasLength(1));
     final e = made.single;
     if (OcctKernel.available) {
-      // Watertight mesh upgrades to a real solid: 1000 mm^3.
+      // The ASM B-rep blob decodes to a real solid: 6 planar faces, 12
+      // edges, 1000 mm^3 — not a sewn display mesh (that would be 12
+      // triangular faces).
       expect(e, isA<Solid3dEntity>());
-      expect(shapeOf(e as Solid3dEntity).mass.volume, closeTo(1000, 1e-3));
+      final shape = shapeOf(e as Solid3dEntity);
+      expect(shape.faceCount, 6);
+      expect(shape.edgeCount, 12);
+      expect(shape.mass.volume, closeTo(1000, 1e-3));
     } else {
       final mesh = (e as MeshEntity).mesh;
       expect(mesh.triangleCount, 12);

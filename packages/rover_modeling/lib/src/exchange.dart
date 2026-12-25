@@ -85,21 +85,46 @@ Entity _meshOrSolid(Mesh3 m, EntityCommon common) {
   return MeshEntity(m, common: common);
 }
 
-/// Imports STEP/IGES (one solid entity per solid), STL, 3MF, or F3D (mesh
-/// entities from Fusion's cached display tessellation). Watertight meshes are
-/// upgraded to solids when the kernel is available.
+/// Imports STEP/IGES (one solid entity per solid), STL, 3MF, SAT/SMT (ACIS /
+/// Shape Manager text, via the analytic subset), or F3D/F3Z (Fusion: real
+/// B-rep bodies from the ASM `Breps.BlobParts` blobs, falling back to the
+/// cached display tessellation for bodies outside the subset). Watertight
+/// meshes are upgraded to solids when the kernel is available.
 Future<List<Entity>> importFile(String path, {EntityCommon common = const EntityCommon(), Units units = Units.unitless}) async {
   final ext = _ext(path);
   if (ext == 'stl') return [_meshOrSolid(decodeStl(await File(path).readAsBytes()), common)];
   if (ext == '3mf') {
     return [for (final m in decode3mf(await File(path).readAsBytes(), units: units)) _meshOrSolid(m, common)];
   }
-  if (ext == 'f3d' || ext == 'f3z') {
-    final meshes = decodeF3d(await File(path).readAsBytes(), units: units);
-    if (meshes.isEmpty) {
-      throw UnsupportedError('No cached display meshes in this file — export it again from Fusion 360.');
+  if (ext == 'sat' || ext == 'smt') {
+    if (!OcctKernel.available) throw UnsupportedError('SAT/SMT import needs the geometry kernel');
+    // One solid per body; bodies outside the analytic subset are skipped
+    // rather than failing the whole file.
+    final bodies = SatFile.parse(await File(path).readAsString()).bodies();
+    final out = <Solid3dEntity>[];
+    for (final (_, body) in bodies) {
+      try {
+        out.add(solidFromShape(OcctShape.fromSatFile(body), common: common));
+      } on Exception {
+        continue;
+      }
     }
-    return [for (final m in meshes) _meshOrSolid(m, common)];
+    if (out.isEmpty) {
+      throw UnsupportedError('No supported bodies in this file (${bodies.length} skipped) — export STEP instead.');
+    }
+    return out;
+  }
+  if (ext == 'f3d' || ext == 'f3z') {
+    final result = decodeF3dBodies(await File(path).readAsBytes(), common: common, units: units);
+    if (result.solids.isEmpty && result.meshes.isEmpty) {
+      throw UnsupportedError(result.lost > 0
+          ? 'No supported bodies in this file (${result.lost} skipped) — export STEP or SAT from Fusion instead.'
+          : 'No cached display meshes in this file — export it again from Fusion.');
+    }
+    return [
+      ...result.solids,
+      for (final m in result.meshes) _meshOrSolid(m, common),
+    ];
   }
   final format = _format(ext) ?? (throw UnsupportedError('Unsupported 3D format ".$ext"'));
   final shape = OcctShape.import(path, format);

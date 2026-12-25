@@ -141,6 +141,11 @@ abstract class Entity {
   /// Defaults to the planar [moveGrip].
   Entity? moveGrip3(int index, Vec3 to) => moveGrip(index, to.xy);
 
+  /// World-space outline polylines for previews (e.g. a grip-edit ghost);
+  /// defaults to tessellated [curves] at Z = 0.
+  List<List<Vec3>> get previewCurves3 =>
+      [for (final c in curves) [for (final p in c.tessellate()) p.toVec3()]];
+
   /// Short description for LIST.
   Map<String, String> describe() => {};
 
