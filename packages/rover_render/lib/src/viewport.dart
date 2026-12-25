@@ -116,6 +116,17 @@ class _CadViewportState extends State<CadViewport> {
       if (v == null || at == null) return null;
       return pickSolidFace3d(s.drawing, v, at, space: s.space, tolerancePx: s.settings.pickboxPixels.toDouble());
     };
+    // 3D object snap: nearest entity grip (corner, edge centre, face
+    // centre) under the pointer, keeping its real Z.
+    s.snap3d = () {
+      final v = _v3;
+      final at = _lastPointer;
+      if (v == null || at == null) return null;
+      return gripSnap3d(s.drawing, v, at,
+          space: s.space,
+          exclude: s.snap3dExclude,
+          tolerancePx: s.settings.aperturePixels.toDouble());
+    };
   }
 
   late Scene3DRenderer _scene3d;
@@ -236,6 +247,19 @@ class _CadViewportState extends State<CadViewport> {
       if (_gizmo.hitAt(e.localPosition, widget.session, _view) case final h?) {
         _gizmo.begin(h, e.localPosition, widget.session, _view);
         return;
+      }
+      // In 3D views, grips (corners, edge/face centres) hit-test in screen
+      // space — the click's world point sits on the UCS plane and can't
+      // reach grips above it. Dragging a grip moves the solid by that
+      // anchor, snapping to other grips: pick-and-place alignment.
+      if (_v3 case final v?) {
+        if (gripHit3d(widget.session.drawing, widget.session.selection, v,
+                e.localPosition,
+                tolerancePx: widget.session.settings.aperturePixels.toDouble())
+            case final hit?) {
+          widget.session.startGripEdit(hit.$1, hit.$2);
+          return;
+        }
       }
       final shift = HardwareKeyboard.instance.isShiftPressed;
       widget.session.click3(_pointerWorld(e.localPosition), pixelSize: _view.pixelSize, shift: shift);

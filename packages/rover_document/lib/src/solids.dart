@@ -67,14 +67,100 @@ class Solid3dEntity extends Entity {
   @override
   Solid3dEntity transform3(Matrix4 m) => copyWith(placement: m * placement);
 
-  @override
-  List<Vec2> get gripPoints {
-    final b = mesh.bbox;
-    return b.isEmpty ? const [] : [b.center.xy];
+  (List<Vec3>, List<Grip3Kind>)? _gripData;
+
+  (List<Vec3>, List<Grip3Kind>) get _grips => _gripData ??= _computeGrips3();
+
+  /// Corners (vertices shared by two or more feature edges), the arc-length
+  /// midpoint of each feature edge, and the centroid of each B-rep face —
+  /// the grips a solid offers for picking up and aligning by.
+  (List<Vec3>, List<Grip3Kind>) _computeGrips3() {
+    final pts = <Vec3>[];
+    final kinds = <Grip3Kind>[];
+    void add(Vec3 p, Grip3Kind k) {
+      pts.add(p);
+      kinds.add(k);
+    }
+
+    (int, int, int) key(Vec3 v) =>
+        ((v.x * 1e5).round(), (v.y * 1e5).round(), (v.z * 1e5).round());
+    final edges = mesh.edges;
+    if (edges.isNotEmpty) {
+      // A vertex touched by two or more distinct edge polylines is a corner
+      // (tessellation vertices lie on a single edge and are skipped).
+      final vertEdges = <(int, int, int), Set<int>>{};
+      final vertPos = <(int, int, int), Vec3>{};
+      for (var i = 0; i < edges.length; i++) {
+        for (final v in edges[i]) {
+          final k = key(v);
+          (vertEdges[k] ??= {}).add(i);
+          vertPos[k] ??= v;
+        }
+      }
+      for (final e in vertEdges.entries) {
+        if (e.value.length >= 2) add(vertPos[e.key]!, Grip3Kind.corner);
+      }
+      // Arc-length midpoint of each edge polyline.
+      for (final e in edges) {
+        if (e.length < 2) continue;
+        var total = 0.0;
+        for (var i = 1; i < e.length; i++) {
+          total += (e[i] - e[i - 1]).length;
+        }
+        if (total < 1e-12) continue;
+        var acc = 0.0;
+        for (var i = 1; i < e.length; i++) {
+          final seg = e[i] - e[i - 1];
+          final l = seg.length;
+          if (acc + l >= total / 2) {
+            add(e[i - 1] + seg * ((total / 2 - acc) / l), Grip3Kind.edge);
+            break;
+          }
+          acc += l;
+        }
+      }
+    }
+    // Face centres: triangle groups by source face id.
+    if (mesh.faceIds.isNotEmpty) {
+      final areas = <int, double>{};
+      final cents = <int, Vec3>{};
+      for (var t = 0; t < mesh.triangleCount; t++) {
+        final f = mesh.faceIds[t];
+        final (a, b, c) = mesh.triangle(t);
+        final ar = (b - a).cross(c - a).length / 2;
+        areas[f] = (areas[f] ?? 0) + ar;
+        cents[f] = (cents[f] ?? Vec3.zero) + (a + b + c) * (ar / 3);
+      }
+      for (final f in areas.keys) {
+        if (areas[f]! > 1e-12) add(cents[f]! / areas[f]!, Grip3Kind.face);
+      }
+    }
+    if (pts.isEmpty) {
+      final b = mesh.bbox;
+      if (!b.isEmpty) add(b.center, Grip3Kind.point);
+    }
+    return (pts, kinds);
   }
 
   @override
-  Entity? moveGrip(int index, Vec2 to) => transform(Matrix3.translation(to - gripPoints.first));
+  List<Vec2> get gripPoints => [for (final g in gripPoints3) g.xy];
+
+  @override
+  List<Vec3> get gripPoints3 => _grips.$1;
+
+  @override
+  List<Grip3Kind>? get gripKinds3 => _grips.$2;
+
+  @override
+  Entity? moveGrip(int index, Vec2 to) =>
+      transform(Matrix3.translation(to - gripPoints[index]));
+
+  /// Moving a 3D grip translates the whole solid — picking it up by that
+  /// corner, edge centre or face centre and dropping it on a target is how
+  /// parts get aligned.
+  @override
+  Entity? moveGrip3(int index, Vec3 to) =>
+      transform3(Matrix4.translation(to - gripPoints3[index]));
 
   @override
   Map<String, String> describe() {
@@ -114,13 +200,23 @@ class MeshEntity extends Entity {
   @override
   MeshEntity transform3(Matrix4 m) => MeshEntity(mesh.transform(m), common: common);
   @override
-  List<Vec2> get gripPoints {
+  List<Vec2> get gripPoints => [for (final g in gripPoints3) g.xy];
+
+  /// Box corners plus centre — raw meshes have no B-rep structure to hang
+  /// finer grips on.
+  @override
+  List<Vec3> get gripPoints3 {
     final b = mesh.bbox;
-    return b.isEmpty ? const [] : [b.center.xy];
+    return b.isEmpty ? const [] : [...b.corners, b.center];
   }
 
   @override
-  Entity? moveGrip(int index, Vec2 to) => transform(Matrix3.translation(to - gripPoints.first));
+  Entity? moveGrip(int index, Vec2 to) =>
+      transform(Matrix3.translation(to - gripPoints[index]));
+
+  @override
+  Entity? moveGrip3(int index, Vec3 to) =>
+      transform3(Matrix4.translation(to - gripPoints3[index]));
   @override
   Map<String, String> describe() => {
         'vertices': '${mesh.vertexCount}',
@@ -182,8 +278,13 @@ class SectionPlaneEntity extends Entity {
   @override
   List<Vec2> get gripPoints => [for (final p in quadPoints) p.xy, frame.origin.xy];
   @override
+  List<Vec3> get gripPoints3 => [...quadPoints, frame.origin];
+  @override
   Entity? moveGrip(int index, Vec2 to) =>
       transform3(Matrix4.translation((to - gripPoints[index]).toVec3()));
+  @override
+  Entity? moveGrip3(int index, Vec3 to) =>
+      transform3(Matrix4.translation(to - gripPoints3[index]));
 
   @override
   Map<String, String> describe() => {
@@ -281,6 +382,10 @@ class RegionEntity extends Entity {
 
   @override
   List<Vec2> get gripPoints => [for (final l in loops) ...l.vertices.map((v) => v.point)];
+
+  @override
+  List<Vec3> get gripPoints3 =>
+      [for (final l in loops) ...l.vertices.map((v) => frame.toWorld(v.point.toVec3()))];
 
   @override
   Map<String, String> describe() => {

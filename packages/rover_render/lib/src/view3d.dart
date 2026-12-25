@@ -577,3 +577,69 @@ double _segDist(Offset p, Offset a, Offset b) {
 
 /// Exposes Float64List for callers building GPU buffers.
 Float64List positionsOf(Mesh3 m) => m.positions;
+
+/// Nearest 3D grip of any entity within [tolerancePx] of the screen point
+/// [at]: solid corners, edge centres and face centres (any entity's
+/// [Entity.gripPoints3]). Keeps real Z — the 3D-snap side of grip-based
+/// alignment. The entity under grip-edit ([exclude]) is skipped so a
+/// dragged solid doesn't snap to itself.
+(Vec3, OsnapMode, Handle)? gripSnap3d(
+  Drawing d,
+  ProjectedViewTransform view,
+  Offset at, {
+  Handle? space,
+  Handle? exclude,
+  double tolerancePx = 10,
+}) {
+  Vec3? best;
+  OsnapMode? mode;
+  Handle? hit;
+  var bestD = tolerancePx;
+  for (final e in d.entitiesOf(space ?? d.modelSpace)) {
+    if (!d.isVisible(e) || e.handle == exclude) continue;
+    final gs = e.gripPoints3;
+    final ks = e.gripKinds3;
+    for (var i = 0; i < gs.length; i++) {
+      final dist = (view.worldToScreen3(gs[i]) - at).distance;
+      if (dist <= bestD) {
+        bestD = dist;
+        best = gs[i];
+        hit = e.handle;
+        mode = switch (ks == null ? null : ks[i]) {
+          Grip3Kind.corner => OsnapMode.endpoint,
+          Grip3Kind.edge => OsnapMode.midpoint,
+          Grip3Kind.face => OsnapMode.center,
+          _ => OsnapMode.endpoint,
+        };
+      }
+    }
+  }
+  return best == null ? null : (best, mode!, hit!);
+}
+
+/// The selected entity's grip under the screen point [at], for starting a
+/// 3D grip edit — screen-space hit testing (the click's world point is a
+/// UCS-plane projection and can't reach grips above the plane).
+(Entity, int)? gripHit3d(
+  Drawing d,
+  Iterable<Handle> selection,
+  ProjectedViewTransform view,
+  Offset at, {
+  double tolerancePx = 10,
+}) {
+  (Entity, int)? best;
+  var bestD = tolerancePx;
+  for (final h in selection) {
+    final e = d[h];
+    if (e == null) continue;
+    final gs = e.gripPoints3;
+    for (var i = 0; i < gs.length; i++) {
+      final dist = (view.worldToScreen3(gs[i]) - at).distance;
+      if (dist <= bestD) {
+        bestD = dist;
+        best = (e, i);
+      }
+    }
+  }
+  return best;
+}

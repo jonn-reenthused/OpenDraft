@@ -424,6 +424,23 @@ void main() {
       expect(all<LineEntity>().single.end.xy, closeVec(const Vec2(20, 5)));
     });
 
+    test('3D grip edit translates a solid by its corner, keeping Z', () async {
+      final box = Mesh3.fromTriangles(
+          [Vec3.zero, const Vec3(10, 0, 0), const Vec3(0, 10, 0), const Vec3(0, 0, 10)],
+          const [0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+      final e = d.transaction(
+          (tx) => tx.add(Solid3dEntity(brep: 'b', localMesh: box)));
+      s.select([e.handle]);
+      // No feature edges -> single bbox-centre grip.
+      expect(e.gripPoints3.single, e.bbox3.center);
+      s.startGripEdit(e, 0);
+      expect(s.activeCommand?.name, 'GRIPEDIT');
+      await s.script(['30,40,20']);
+      final moved = d[e.handle]! as Solid3dEntity;
+      expect(moved.bbox3.center, closeVec3(const Vec3(30, 40, 20)));
+      expect(moved.bbox3.min.z, closeTo(20 - e.bbox3.center.z, 1e-9));
+    });
+
     test('LIST and DIST report values', () async {
       await s.script(['LINE', '0,0', '3,4', '']);
       await s.script(['DIST', '0,0', '3,4']);

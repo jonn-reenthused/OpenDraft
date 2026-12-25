@@ -36,6 +36,8 @@ class PointEntity extends Entity {
   @override
   List<Vec2> get gripPoints => [location.xy];
   @override
+  List<Vec3> get gripPoints3 => [location];
+  @override
   Entity? moveGrip(int index, Vec2 to) => PointEntity(to.toVec3(location.z), common);
   @override
   Map<String, String> describe() => {'at point': _pt(location)};
@@ -65,6 +67,8 @@ class LineEntity extends Entity {
   LineEntity translate3(Vec3 delta) => LineEntity(start + delta, end + delta, common);
   @override
   List<Vec2> get gripPoints => [start.xy, start.xy.midpoint(end.xy), end.xy];
+  @override
+  List<Vec3> get gripPoints3 => [start, start.midpoint(end), end];
   @override
   Entity? moveGrip(int index, Vec2 to) => switch (index) {
         0 => copyWith(start: to.toVec3(start.z)),
@@ -101,6 +105,12 @@ class CircleEntity extends Entity {
   List<Vec2> get gripPoints => [
         center.xy,
         for (var q = 0; q < 4; q++) center.xy + Vec2.polar(radius, q * math.pi / 2),
+      ];
+  @override
+  List<Vec3> get gripPoints3 => [
+        center,
+        for (var q = 0; q < 4; q++)
+          center + Vec3(radius * math.cos(q * math.pi / 2), radius * math.sin(q * math.pi / 2), 0),
       ];
   @override
   Entity? moveGrip(int index, Vec2 to) => index == 0
@@ -143,6 +153,9 @@ class ArcEntity extends Entity {
   ArcEntity translate3(Vec3 delta) => ArcEntity(center + delta, radius, startAngle, endAngle, common);
   @override
   List<Vec2> get gripPoints => [arc.start, arc.midpoint, arc.end, center.xy];
+  @override
+  List<Vec3> get gripPoints3 =>
+      [arc.start, arc.midpoint, arc.end, center.xy].map((p) => p.toVec3(center.z)).toList();
   @override
   Entity? moveGrip(int index, Vec2 to) {
     final a = arc;
@@ -245,6 +258,8 @@ class LwPolylineEntity extends Entity {
   @override
   List<Vec2> get gripPoints => [for (final v in vertices) v.point];
   @override
+  List<Vec3> get gripPoints3 => [for (final v in vertices) v.point.toVec3(elevation)];
+  @override
   Entity? moveGrip(int index, Vec2 to) {
     final vs = List.of(vertices);
     vs[index] = vs[index].copyWith(point: to);
@@ -293,6 +308,9 @@ class EllipseEntity extends Entity {
     final e = ellipse;
     return [e.center, e.center + e.majorAxis, e.center - e.majorAxis, e.center + e.minorAxis, e.center - e.minorAxis];
   }
+
+  @override
+  List<Vec3> get gripPoints3 => [for (final p in gripPoints) p.toVec3(center.z)];
 
   @override
   Entity? moveGrip(int index, Vec2 to) {
@@ -391,6 +409,8 @@ class SplineEntity extends Entity {
 
   @override
   List<Vec2> get gripPoints => [for (final p in (controlPoints.isEmpty ? fitPoints : controlPoints)) p.xy];
+  @override
+  List<Vec3> get gripPoints3 => List.of(controlPoints.isEmpty ? fitPoints : controlPoints);
 
   @override
   Entity? moveGrip(int index, Vec2 to) {
@@ -499,6 +519,8 @@ class InsertEntity extends Entity {
 
   @override
   List<Vec2> get gripPoints => [insertion.xy];
+  @override
+  List<Vec3> get gripPoints3 => [insertion];
   @override
   Entity? moveGrip(int index, Vec2 to) => transform(Matrix3.translation(to - insertion.xy));
   @override

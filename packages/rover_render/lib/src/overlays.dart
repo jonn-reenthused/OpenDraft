@@ -171,8 +171,8 @@ class OverlayPainter extends CustomPainter {
         }
       }
       if (e == null) continue;
-      for (final g in e.gripPoints) {
-        final r = Rect.fromCenter(center: view.worldToScreen(g), width: 8, height: 8);
+      for (final g in e.gripPoints3) {
+        final r = Rect.fromCenter(center: view.worldToScreen3(g), width: 8, height: 8);
         canvas.drawRect(r, fill);
         canvas.drawRect(r, border);
       }
