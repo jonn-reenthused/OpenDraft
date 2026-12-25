@@ -185,9 +185,9 @@ otherwise).
 | SWEEP | Sweeps a profile along a path | Profile object, path curve — both kept as driving sketches |
 | LOFT | Lofts through cross sections | Sections in lofting order; `[Cross sections only/Ruled]` — sections kept as driving sketches |
 | SHELL | Hollows a solid or closed 2D profile, leaving walls | Object; wall thickness; on solids: top and bottom layer thickness (0 = cut through) |
-| SLICE | Cuts solids with a plane | Objects; plane by `[Object/Zaxis/View/XY/YZ/ZX/3points]`; `[Both]` |
+| SLICE | Cuts solids with a plane | Objects — then a gadget shows a yellow cut footprint through the targets: drag the stub tip to lean the plane, its shaft or a typed number to slide along the normal, the center to slide within the plane; clicking a face puts the plane flush on it. `[Object/Zaxis/View/XY/YZ/ZX/3points]` keywords set the plane wholesale, `[Flip]` swaps the kept side, `[Both]` keeps both halves; `Cut` or Enter commits |
 | SECTION | Region where a plane cuts solids | Objects; plane as in SLICE |
-| SECTIONPLANE | Live clip plane for 3D views | Plane as in SLICE, then a point on the side to keep; `[On]`/`[Off]` toggles all planes. Cut faces are capped and the removed half is unpickable; MOVE or hide/erase the plane entity |
+| SECTIONPLANE | Live clip plane for 3D views | Same gadget as SLICE (footprint, tilt stub, normal slide, face-click snap) — but the plane entity is created up front so the scene **clips live while you drag**; `[Flip]` swaps the clipped side, `[On]`/`[Off]` toggles all planes; `Plane` or Enter commits. Cut faces are capped and the removed half is unpickable; MOVE or hide/erase the plane entity |
 | SPLITBODY | Splits solids with a face, solid, or curve | Solids to split; tool: click a solid (whole-solid tool), a closed profile (planar face), or an open curve (swept along Z into a curtain) — `[Face]`/`[Object]` pick explicitly; each part is a feature that regenerates if the tool moves |
 | SPLITFACE | Splits a solid face along a curve | A face, then a curve (line/arc/polyline) crossing it — projected onto the face along its normal |
 | FLATSHOT | Projects solids to a flat 2D block | Select solids (current view) |
@@ -196,9 +196,9 @@ otherwise).
 | INTERSECT | Keeps the overlap of solids, regions, or closed 2D objects | Select two or more objects |
 | MOVEFACE | Moves faces of a solid along their normals | Select faces (repeat, Enter done); base point, second point — each face moves by the displacement projected on its normal; planar faces only |
 | DRAFTFACE | Tapers faces about a neutral plane (mold draft) | Select faces (repeat, Enter done); pull direction `[Xaxis/Yaxis/Zaxis/2points]` (default Z), a point on the neutral plane (default on the face), draft angle — the face keeps its trace on the plane and tapers along the pull |
-| MITRE | Chop-saw cut across a face | Face, then a corner or edge (snapped), `[X/Y/Z]` nudges, cut angle — the blade is vertical to the face and the offcut drops away |
-| DRILLPRESS | Drills a bit-sized or threaded hole into a face | Face point, `[X/Y/Z]` nudges, bit size or `[Thread]` (metric M3–M12 sets the tap drill and drops a cosmetic thread circle), depth or `[Through]` |
-| ROUTER | Routes a flat-bottom channel across a face | Face, channel start/end points, bit size, depth |
+| MITRE | Chop-saw cut across a face | Face, then a corner or edge (snapped) — then a gadget shows a yellow cut footprint; drag the pivot to reposition, swing the blade trace for the angle, `[Angle/Flip]` keywords (`Flip` swaps the kept side); `Cut` or Enter commits |
+| DRILLPRESS | Drills a bit-sized or threaded hole into a face | Face point, then an on-screen gadget: a ghost hole previews position/angle/size/depth; drag the center to reposition, the stub to tilt the drill axis, the rim for bit diameter, the bottom cap for depth — or `[Bit/Thread/Depth/Through/Tilt]` keywords (`Thread` M3–M12 sets the tap drill + cosmetic circle); `Drill` or Enter commits |
+| ROUTER | Routes a flat-bottom channel across a face | Face — then a gadget shows a ghost slot; drag the start/end handles to shape the path, the rim for bit diameter, the depth cap for depth — clicking the face moves the whole channel; `[Bit/Depth/Start/End]` keywords; `Route` or Enter commits |
 | JOINFACES | Joins coplanar faces of a solid into one face | Select faces (repeat, Enter done); must pick ≥2 planar faces on the same plane that share edges — they merge into a single face |
 | EDITFEATURE | Edits the parameters of a feature-based solid | Select a solid made by EXTRUDE/REVOLVE/SWEEP/LOFT or a primitive; re-enter its parameters (primitives: dimensions/radii; extrude: height, taper; revolve: angle) and it rebuilds in place |
 | FILLETEDGE | Rounds solid edges | Select edges (repeat); `[Radius]` |

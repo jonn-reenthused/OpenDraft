@@ -656,35 +656,6 @@ Future<Vec3?> _dirTo(CommandContext ctx, Vec3 p1) async {
   return p2 == null ? null : p2 - p1;
 }
 
-/// A nudge loop for the virtual tools: [X/Y/Z] keywords each prompt an
-/// offset that accumulates on the position; a picked point repositions
-/// outright; Enter finishes. Returns null on cancel.
-Future<Vec3?> _nudge(CommandContext ctx, Vec3 start) async {
-  var pos = start;
-  while (true) {
-    final r = await ctx.getPoint('Nudge [X/Y/Z] or pick a point <done>',
-        keywords: ['X', 'Y', 'Z'], base: pos, directDistance: false);
-    switch (r) {
-      case NoneResult():
-        return pos;
-      case PointResult(:final point):
-        return point;
-      case KeywordResult(keyword: final axis):
-        final d = await ctx.getDistance('Specify $axis offset', defaultValue: '0');
-        if (d == null) continue;
-        pos = pos +
-            switch (axis) {
-              'X' => Vec3(d, 0, 0),
-              'Y' => Vec3(0, d, 0),
-              _ => Vec3(0, 0, d),
-            };
-        ctx.message('Position: ${pos.x}, ${pos.y}, ${pos.z}');
-      default:
-        return pos;
-    }
-  }
-}
-
 /// The closest point to [p] on [poly] (measured in XY), snapped to an end
 /// vertex when within [tol], plus the segment's 3D tangent there.
 (Vec3 pos, Vec3 tangent) _snapToPolyline(List<Vec3> poly, Vec2 p, double tol) {
@@ -722,7 +693,7 @@ Future<void> mitre(CommandContext ctx) async {
     ctx.message('No solid face found.');
     return;
   }
-  final (s, _, _, n) = face;
+  final (s, fi, _, n) = face;
   final er = await ctx.getPoint('Select a corner or edge', directDistance: false);
   if (er is! PointResult) return;
   final eh = ctx.session.edgePicker?.call(er.point.xy, tol()) ??
@@ -735,23 +706,55 @@ Future<void> mitre(CommandContext ctx) async {
   tan = tan - n * tan.dot(n);
   if (tan.length < 1e-12) throw const CommandError('That edge is normal to the face.');
   tan = tan.normalized;
-  final np = await _nudge(ctx, pos);
-  if (np == null) return;
-  pos = np;
-  final angle = await ctx.getAngle('Specify cut angle', defaultValue: '45');
-  if (angle == null) return;
+  // Install the mitre-saw tool: the viewport shows the yellow cut
+  // footprint and the position/angle handles while this prompt runs.
+  final tool = MitreTool(
+      pos: pos,
+      normal: n,
+      edge: tan,
+      bbox: s.mesh.bbox,
+      centroid: shapeOf(s).mass.centroid,
+      solid: s.handle,
+      face: fi);
+  ctx.session.tool = tool;
+  try {
+    cut:
+    while (true) {
+      final r = await ctx.getPoint(
+          'Drag the handles, click a new spot, or [Angle/Flip/Cut] <Cut>',
+          keywords: ['Angle', 'Flip', 'Cut'],
+          directDistance: false);
+      switch (r) {
+        case PointResult(:final point):
+          tool.moveTo(point);
+        case ValueResult(:final value):
+          tool.angle = degToRad(value);
+        case KeywordResult(keyword: 'Angle'):
+          final a = await ctx.getAngle('Specify cut angle', defaultValue: '${radToDeg(tool.angle)}');
+          if (a == null) return;
+          tool.angle = a;
+        case KeywordResult(keyword: 'Flip'):
+          tool.flipSide = !tool.flipSide;
+        case NoneResult() || KeywordResult(keyword: 'Cut'):
+          break cut;
+        default:
+          return;
+      }
+    }
+  } finally {
+    ctx.session.tool = null;
+  }
   // The blade plane is vertical (contains the face normal) and crosses the
   // face at [angle] to the edge; the offcut is the side away from the
-  // solid's centroid.
-  final across = n.cross(tan).normalized;
-  final d = tan * math.cos(angle) + across * math.sin(angle);
-  final blade = d.cross(n).normalized;
-  final side = (shapeOf(s).mass.centroid - pos).dot(blade) >= 0 ? 1.0 : -1.0;
+  // solid's centroid (or toward it when flipped).
+  pos = tool.pos;
+  final blade = tool.blade;
+  final side = tool.side.toDouble();
   final shape = _kernel(() => shapeOf(s).slice(pos, blade * side, positiveSide: true));
   final recipe = FeatureRecipe('mitre', [s.handle],
-      [pos.x, pos.y, pos.z, blade.x, blade.y, blade.z, side, radToDeg(angle)]);
+      [pos.x, pos.y, pos.z, blade.x, blade.y, blade.z, side, radToDeg(tool.angle)]);
   ctx.transaction((tx) => _commitFeature(ctx, tx, s, shape, recipe));
-  ctx.message('Mitre cut at ${radToDeg(angle).toStringAsFixed(2)}°.');
+  ctx.message('Mitre cut at ${radToDeg(tool.angle).toStringAsFixed(2)}°.');
 }
 
 /// Metric coarse threads: name → (major diameter, pitch, tap drill).
@@ -781,51 +784,90 @@ Future<void> drillPress(CommandContext ctx) async {
     return;
   }
   final (s, fi, pf, n) = hit;
-  final pos = await _nudge(ctx, pf);
-  if (pos == null) return;
-  var dia = 6.0;
-  (double, double)? thread; // (major, pitch)
-  final br = await ctx.getDistanceOrKeyword('Specify bit size or [Thread] <6>',
-      keywords: ['Thread'], defaultValue: '6');
-  switch (br) {
-    case ValueResult(:final value):
-      if (value <= 0) throw const CommandError('Requires a positive bit size.');
-      dia = value;
-    case KeywordResult(keyword: 'Thread'):
-      final t = await ctx.getKeyword('Thread size', _metricThreads.keys.toList(), defaultKeyword: 'M6');
-      final spec = _metricThreads[t ?? 'M6']!;
-      thread = (spec.$1, spec.$2);
-      dia = spec.$3;
-      ctx.message('${t ?? 'M6'} ×${spec.$2} thread: Ø$dia tap drill.');
-    default:
-      break; // Enter takes the default.
+  // Install the drill-press tool: the viewport shows the ghost hole and
+  // its position/tilt/diameter/depth handles while this prompt runs.
+  final tool = DrillTool(pos: pf, normal: n, bbox: s.mesh.bbox, solid: s.handle, face: fi);
+  ctx.session.tool = tool;
+  try {
+    adjust:
+    while (true) {
+      final r = await ctx.getPoint(
+          'Drag the handles, click a new spot, or [Bit/Thread/Depth/Through/Tilt/Drill] <Drill>',
+          keywords: ['Bit', 'Thread', 'Depth', 'Through', 'Tilt', 'Drill'],
+          directDistance: false);
+      switch (r) {
+        case PointResult(:final point):
+          tool.moveTo(point);
+        case ValueResult(:final value):
+          if (value <= 0) throw const CommandError('Requires a positive bit size.');
+          tool.dia = value;
+          tool.thread = null;
+        case KeywordResult(keyword: 'Bit'):
+          final v = await ctx.getDistance('Specify bit size', defaultValue: '${tool.dia}');
+          if (v == null) return;
+          if (v <= 0) throw const CommandError('Requires a positive bit size.');
+          tool.dia = v;
+          tool.thread = null;
+        case KeywordResult(keyword: 'Thread'):
+          final t = await ctx.getKeyword('Thread size', _metricThreads.keys.toList(), defaultKeyword: 'M6');
+          final spec = _metricThreads[t ?? 'M6']!;
+          tool.thread = (spec.$1, spec.$2);
+          tool.dia = spec.$3;
+          ctx.message('${t ?? 'M6'} ×${spec.$2} thread: Ø${tool.dia} tap drill.');
+        case KeywordResult(keyword: 'Depth'):
+          final v = await ctx.getDistance('Specify drill depth (0 = through)', defaultValue: '${tool.depth}');
+          if (v == null) return;
+          if (v < 0) throw const CommandError('Requires a positive depth.');
+          tool.depth = v;
+        case KeywordResult(keyword: 'Through'):
+          tool.depth = 0;
+        case KeywordResult(keyword: 'Tilt'):
+          final a = await ctx.getAngle('Specify tilt angle off the face normal', defaultValue: '0');
+          if (a == null) return;
+          if (a.abs() < 1e-9) {
+            tool.axis = -n.normalized;
+            break;
+          }
+          final p = await ctx.point('Tilt toward');
+          if (p == null) return;
+          final off = p - tool.pos;
+          final ip = off - n * off.dot(n);
+          if (ip.length < 1e-9) throw const CommandError('Pick a direction on the face.');
+          tool.axis =
+              (-n + ip.normalized * math.tan(a.clamp(-80 * math.pi / 180, 80 * math.pi / 180))).normalized;
+        case NoneResult() || KeywordResult(keyword: 'Drill'):
+          break adjust;
+        default:
+          return;
+      }
+    }
+  } finally {
+    ctx.session.tool = null;
   }
-  final dr = await ctx.getDistanceOrKeyword('Specify drill depth or [Through] <Through>',
-      keywords: ['Through'], defaultValue: 'Through');
-  double depth;
-  switch (dr) {
-    case ValueResult(:final value):
-      if (value <= 0) throw const CommandError('Requires a positive depth.');
-      depth = value;
-    default:
-      depth = 0; // through
-  }
+  final pos = tool.pos, axis = tool.axis, dia = tool.dia, depth = tool.depth;
+  final thread = tool.thread;
   final shape = _kernel(() {
+    final body = shapeOf(s);
     final len = depth > 0 ? depth : s.mesh.bbox.diagonal;
-    return shapeOf(s)
-        .subtract(OcctShape.cylinder(pos + n * (len * 0.01), dia / 2, len * 1.01, axis: -n));
+    final out = body.subtract(OcctShape.cylinder(pos - axis * (len * 0.01), dia / 2, len * 1.01, axis: axis));
+    if (body.mass.volume - out.mass.volume < 1e-7) {
+      throw const CommandError('The hole misses the solid.');
+    }
+    return out;
   });
   // A FaceProbe anchors the hole to the face across upstream edits; the
-  // offset from its point carries the picked position.
+  // offset from its point carries the picked position, and the recipe
+  // stores the drill axis so tilted holes regenerate.
   final probePt = FaceProbe.of(s.mesh, fi).point;
   final off = pos - probePt;
   final recipe = FeatureRecipe('drill', [s.handle], [
     dia, depth, thread?.$1 ?? 0, thread?.$2 ?? 0,
+    axis.x, axis.y, axis.z,
     off.x, off.y, off.z, ...FaceProbe.of(s.localMesh, fi).encode(),
   ]);
   ctx.transaction((tx) {
     _commitFeature(ctx, tx, s, shape, recipe);
-    if (thread != null && n.z.abs() > 0.99) {
+    if (thread != null && axis.z.abs() > 0.99) {
       // Cosmetic thread: a thin circle at the major diameter.
       tx.add(CircleEntity(pos, thread.$1 / 2, const EntityCommon(color: AcColor(4))));
     }
@@ -849,19 +891,64 @@ Future<void> router(CommandContext ctx) async {
     return;
   }
   final (s, fi, pf, n) = hit;
-  final p1 = await ctx.point('Specify channel start', base: pf);
-  if (p1 == null) return;
-  final p2 = await ctx.point('Specify channel end', base: p1);
-  if (p2 == null) return;
-  Vec3 onFace(Vec3 p) => p - n * (p - pf).dot(n);
-  final a = onFace(p1), b = onFace(p2);
+  // Install the router tool with a default channel: from the pick point a
+  // quarter-diagonal toward the face-projected centroid.
+  var dir = shapeOf(s).mass.centroid - pf;
+  dir = dir - n * dir.dot(n);
+  if (dir.length < 1e-9) dir = n.cross(Vec3.unitZ);
+  if (dir.length < 1e-9) dir = n.cross(Vec3.unitX);
+  final tool = RouterTool(
+      a: pf,
+      b: pf + dir.normalized * (s.mesh.bbox.diagonal / 4),
+      normal: n,
+      bbox: s.mesh.bbox,
+      solid: s.handle,
+      face: fi);
+  ctx.session.tool = tool;
+  try {
+    route:
+    while (true) {
+      final r = await ctx.getPoint(
+          'Drag the handles, click to move the channel, or [Bit/Depth/Start/End/Route] <Route>',
+          keywords: ['Bit', 'Depth', 'Start', 'End', 'Route'],
+          directDistance: false);
+      switch (r) {
+        case PointResult(:final point):
+          tool.moveTo(point);
+        case ValueResult(:final value):
+          if (value <= 0) throw const CommandError('Requires a positive bit size.');
+          tool.dia = value;
+        case KeywordResult(keyword: 'Bit'):
+          final v = await ctx.getDistance('Specify bit size', defaultValue: '${tool.dia}');
+          if (v == null) return;
+          if (v <= 0) throw const CommandError('Requires a positive bit size.');
+          tool.dia = v;
+        case KeywordResult(keyword: 'Depth'):
+          final v = await ctx.getDistance('Specify channel depth', defaultValue: '${tool.depth}');
+          if (v == null) return;
+          if (v <= 0) throw const CommandError('Requires a positive depth.');
+          tool.depth = v;
+        case KeywordResult(keyword: 'Start'):
+          final p = await ctx.point('Specify channel start');
+          if (p == null) return;
+          tool.startTo(p);
+        case KeywordResult(keyword: 'End'):
+          final p = await ctx.point('Specify channel end');
+          if (p == null) return;
+          tool.endTo(p);
+        case NoneResult() || KeywordResult(keyword: 'Route'):
+          break route;
+        default:
+          return;
+      }
+    }
+  } finally {
+    ctx.session.tool = null;
+  }
+  final a = tool.a, b = tool.b, dia = tool.dia, depth = tool.depth;
   final len = (b - a).length;
   if (len < 1e-9) throw const CommandError('The channel needs a nonzero length.');
   final u = (b - a) / len;
-  final dia = await ctx.getDistance('Specify bit size', defaultValue: '6');
-  if (dia == null || dia <= 0) return;
-  final depth = await ctx.getDistance('Specify channel depth', defaultValue: '3');
-  if (depth == null || depth <= 0) return;
   // The cutter removes a bit-wide, depth-deep rectangle swept along the
   // path — a flat-bottom dado with square ends.
   final v = n.cross(u).normalized;
@@ -1188,18 +1275,62 @@ Future<(Vec3 origin, Vec3 normal)?> cutPlaneResult(CommandContext ctx, PromptRes
   }
 }
 
-/// Cuts solids with a plane; keeps both halves or the side a point is on.
+/// Cuts solids with a plane; keeps both halves or the centroid's side.
 Future<void> slice(CommandContext ctx) async {
   _requireKernel();
   final sel = (await ctx.getSelection(message: 'Select objects to slice')).whereType<Solid3dEntity>().toList();
   if (sel.isEmpty) throw const CommandError('Select solids to slice.');
-  final plane = await cutPlane(ctx);
-  if (plane == null) return;
-  final (o, n) = plane;
-  final r = await ctx.getPoint('Specify a point on desired side or [keep Both sides]', keywords: ['Both']);
-  if (r is! PointResult && r is! KeywordResult) return;
-  final both = r is KeywordResult;
-  final positive = r is PointResult ? (r.point - o).dot(n) >= 0 : true;
+  var box = BBox3.empty;
+  for (final s in sel) {
+    box = box.union(s.bbox3);
+  }
+  // Default a cross-section through the middle, across the longest axis.
+  final e = box.max - box.min;
+  final normal =
+      e.x >= e.y && e.x >= e.z ? Vec3.unitX : (e.y >= e.z ? Vec3.unitY : Vec3.unitZ);
+  final tool =
+      PlaneTool(pos: box.center, normal: normal, bbox: box, centroid: box.center);
+  ctx.session.tool = tool;
+  try {
+    cut:
+    while (true) {
+      final r = await ctx.getPoint(
+          'Drag handles, click a face, or [Object/Zaxis/View/XY/YZ/ZX/3points/Flip/Both/Cut] <Cut>',
+          keywords: const [
+            'Object', 'Zaxis', 'View', 'XY', 'YZ', 'ZX', '3points', 'Flip', 'Both', 'Cut'
+          ],
+          directDistance: false);
+      switch (r) {
+        case PointResult(:final point):
+          tool.pos = point;
+        case ValueResult(:final value):
+          tool.slideBy(value);
+        case KeywordResult(keyword: 'Flip'):
+          tool.flipSide = !tool.flipSide;
+        case KeywordResult(keyword: 'Both'):
+          tool.both = !tool.both;
+        case KeywordResult(keyword: 'Cut') || NoneResult():
+          break cut;
+        case KeywordResult():
+          // Plane keywords run their own pick prompts — hand the pointer
+          // back to the session while they're active.
+          ctx.session.tool = null;
+          final plane = await cutPlaneResult(ctx, r);
+          ctx.session.tool = tool;
+          if (plane == null) return;
+          tool.pos = plane.$1;
+          tool.normal = plane.$2;
+          tool.flipSide = false;
+        default:
+          return;
+      }
+    }
+  } finally {
+    ctx.session.tool = null;
+  }
+  final o = tool.pos, n = tool.normal;
+  final both = tool.both;
+  final positive = tool.side > 0;
   var made = 0;
   ctx.transaction((tx) {
     for (final s in sel) {
@@ -1518,44 +1649,97 @@ Future<void> section(CommandContext ctx) async {
   ctx.message('${made.length} object(s) created.');
 }
 
-/// Creates a live section plane: 3D views clip scene geometry to the side a
-/// picked point is on and cap the cut faces. The plane is an entity — MOVE or
-/// rotate it, or hide/erase it to turn the section off; `[On]`/`[Off]` toggle
-/// all existing planes.
+/// Creates a live section plane: 3D views clip scene geometry to the
+/// +normal side (Flip swaps) and cap the cut faces. A preview entity is
+/// installed up front so the clip updates while the gadget drags the plane;
+/// the plane is an entity — MOVE or rotate it, or hide/erase it to turn the
+/// section off; `[On]`/`[Off]` toggle all existing planes.
 Future<void> sectionPlane(CommandContext ctx) async {
   final existing = ctx.drawing.modelSpaceEntities.whereType<SectionPlaneEntity>().toList();
-  final kws = ['Object', 'Zaxis', 'View', 'XY', 'YZ', 'ZX', '3points', if (existing.isNotEmpty) ...['On', 'Off']];
-  final r = await ctx.getPoint(
-      'Specify a point on the section plane or [${kws.join('/')}]', keywords: kws);
-  if (r is KeywordResult && (r.keyword == 'On' || r.keyword == 'Off')) {
-    final off = r.keyword == 'Off';
-    ctx.transaction((tx) {
-      for (final p in existing) {
-        if (p.common.invisible != off) tx.replace(p.withCommon(p.common.copyWith(invisible: off)));
-      }
-    });
-    ctx.message(off ? 'Live sectioning off.' : 'Live sectioning on.');
-    return;
-  }
-  final plane = await cutPlaneResult(ctx, r);
-  if (plane == null) return;
-  var (o, n) = plane;
-  final keep = await ctx.point('Specify a point on the side to keep');
-  if (keep == null) return;
-  if ((keep - o).dot(n) < 0) n = -n;
-  // Size and center the indicator quad on the scene.
+  // Scene box sizes the indicator and defaults the plane.
   var b = BBox3.empty;
   for (final e in ctx.drawing.modelSpaceEntities) {
     if (e is! SectionPlaneEntity && ctx.drawing.isVisible(e)) b = b.union(e.bbox3);
   }
-  // Center the indicator quad where the scene center projects onto the plane.
-  final center = b.isEmpty ? o : b.center - (n * (b.center - o).dot(n));
+  final center0 = b.isEmpty ? Vec3.zero : b.center;
+  final e3 = b.isEmpty ? const Vec3(1, 1, 1) : b.max - b.min;
+  final n0 =
+      e3.x >= e3.y && e3.x >= e3.z ? Vec3.unitX : (e3.y >= e3.z ? Vec3.unitY : Vec3.unitZ);
   final half = b.isEmpty ? 10.0 : b.diagonal * 0.55;
-  ctx.add(SectionPlaneEntity(
-    frame: Frame3.fromNormal(n, center),
-    halfSize: Vec2(half, half),
-    common: ctx.newCommon(),
-  ));
+  final tool = PlaneTool(
+      pos: center0, normal: n0, bbox: b, centroid: center0, sectionMode: true);
+  // Indicator frame from the current tool state.
+  Frame3 toolFrame() {
+    final n = tool.normal * tool.side.toDouble();
+    final c = b.isEmpty ? tool.pos : center0 - (n * (center0 - tool.pos).dot(n));
+    return Frame3.fromNormal(n, c);
+  }
+
+  final prevLast = ctx.session.lastCreated;
+  final preview = ctx.add(SectionPlaneEntity(
+          frame: toolFrame(), halfSize: Vec2(half, half), common: ctx.newCommon()))
+      as SectionPlaneEntity;
+  void sync() =>
+      ctx.transaction((tx) => tx.replace(preview.copyWith(frame: toolFrame())));
+  tool.onChanged = sync;
+  ctx.session.tool = tool;
+  var committed = false;
+  try {
+    done:
+    while (true) {
+      final r = await ctx.getPoint(
+          'Drag handles, click a face, or [Object/Zaxis/View/XY/YZ/ZX/3points/Flip'
+          '${existing.isEmpty ? '' : '/On/Off'}/Plane] <Plane>',
+          keywords: [
+            'Object', 'Zaxis', 'View', 'XY', 'YZ', 'ZX', '3points', 'Flip',
+            if (existing.isNotEmpty) ...['On', 'Off'],
+            'Plane'
+          ],
+          directDistance: false);
+      switch (r) {
+        case PointResult(:final point):
+          tool.pos = point;
+          sync();
+        case ValueResult(:final value):
+          tool.slideBy(value);
+          sync();
+        case KeywordResult(keyword: 'Flip'):
+          tool.flipSide = !tool.flipSide;
+          sync();
+        case KeywordResult(keyword: 'On') || KeywordResult(keyword: 'Off'):
+          final off = r.keyword == 'Off';
+          ctx.transaction((tx) {
+            tx.erase(preview.handle);
+            for (final p in existing) {
+              if (p.common.invisible != off) {
+                tx.replace(p.withCommon(p.common.copyWith(invisible: off)));
+              }
+            }
+          });
+          ctx.session.lastCreated = prevLast;
+          ctx.message(off ? 'Live sectioning off.' : 'Live sectioning on.');
+          return;
+        case KeywordResult(keyword: 'Plane') || NoneResult():
+          committed = true;
+          break done;
+        case KeywordResult():
+          ctx.session.tool = null;
+          final plane = await cutPlaneResult(ctx, r);
+          ctx.session.tool = tool;
+          if (plane == null) return;
+          tool.adoptFace(plane.$1, plane.$2);
+          sync();
+        default:
+          return;
+      }
+    }
+  } finally {
+    ctx.session.tool = null;
+    if (!committed) {
+      ctx.session.lastCreated = prevLast;
+      ctx.transaction((tx) => tx.erase(preview.handle));
+    }
+  }
   ctx.message('Live section plane created. Move it to reposition the cut.');
 }
 

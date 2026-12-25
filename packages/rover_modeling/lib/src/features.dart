@@ -102,14 +102,19 @@ OcctShape regenerate(Drawing d, FeatureRecipe recipe) {
         .slice(Vec3(p[0], p[1], p[2]), Vec3(p[3], p[4], p[5]), positiveSide: p[6] > 0),
     'drill' => () {
         final src = srcs()[0] as Solid3dEntity;
-        final fi = FaceProbe.decode(p, 7).resolve(src.localMesh) ??
+        final fi = FaceProbe.decode(p, 10).resolve(src.localMesh) ??
             (throw const CommandError('The drilled face could not be re-located.'));
         final wprobe = FaceProbe.of(src.mesh, fi);
-        final pos = wprobe.point + Vec3(p[4], p[5], p[6]);
-        final n = wprobe.normal;
+        final pos = wprobe.point + Vec3(p[7], p[8], p[9]);
+        final axis = Vec3(p[4], p[5], p[6]);
         final len = p[1] > 0 ? p[1] : src.mesh.bbox.diagonal;
-        return shapeOf(src)
-            .subtract(OcctShape.cylinder(pos + n * (len * 0.01), p[0] / 2, len * 1.01, axis: -n));
+        final body = shapeOf(src);
+        final out = body
+            .subtract(OcctShape.cylinder(pos - axis * (len * 0.01), p[0] / 2, len * 1.01, axis: axis));
+        if (body.mass.volume - out.mass.volume < 1e-7) {
+          throw const CommandError('The hole misses the solid.');
+        }
+        return out;
       }(),
     'route' => () {
         final src = srcs()[0] as Solid3dEntity;
