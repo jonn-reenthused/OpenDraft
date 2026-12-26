@@ -1,0 +1,8 @@
+# Sample OpenDraft plugin: parametric solids via rover.cad.
+name = "cad_bracket"
+version = "1.0.0"
+api_version = 1
+description = "Builds a drilled mounting bracket solid with rover.cad."
+author = "OpenDraft"
+permissions = ["commands", "document.write"]
+main = "main.lua"

@@ -50,3 +50,4 @@ flutter:
     - assets/icon.png
     - plugins/
     - plugins/hello_star/
+    - plugins/cad_bracket/

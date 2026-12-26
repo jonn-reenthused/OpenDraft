@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +19,7 @@ import 'references_panel.dart';
 import 'menus.dart';
 import 'plot_dialog.dart';
 import 'properties_panel.dart';
+import 'script_panel.dart';
 import 'status_bar.dart';
 import 'toolbar.dart';
 import 'view3d_bar.dart';
@@ -259,6 +262,13 @@ class _HomePageState extends ConsumerState<HomePage> {
             await _loadPlugins();
           }),
           MenuEntry('Show Plugin Folder', onSelected: () => doc.session.message('User plugins: ${userPluginDirectory()}')),
+          const MenuEntry.divider(),
+          MenuEntry('Run Lua Script…', onSelected: () async {
+            final file = await openFile(acceptedTypeGroups: [luaTypes]);
+            if (file == null) return;
+            if (!doc.session.isIdle) await doc.session.escape();
+            unawaited(doc.session.script(['LUASCRIPT', file.path]));
+          }),
         ]),
       ];
 
@@ -437,13 +447,14 @@ class _HomePageState extends ConsumerState<HomePage> {
                       Expanded(
                         flex: 3,
                         child: DefaultTabController(
-                          length: 3,
+                          length: 4,
                           child: Column(children: [
                             const TabBar(
                               tabs: [
                                 Tab(height: 30, text: 'Layers'),
                                 Tab(key: Key('referencesTab'), height: 30, text: 'References'),
                                 Tab(key: Key('featuresTab'), height: 30, text: 'Features'),
+                                Tab(key: Key('scriptTab'), height: 30, text: 'Script'),
                               ],
                               labelStyle: TextStyle(fontSize: 12),
                             ),
@@ -452,6 +463,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                                 LayerPanel(doc: doc),
                                 ReferencesPanel(doc: doc),
                                 FeaturesPanel(doc: doc),
+                                ScriptPanel(doc: doc),
                               ]),
                             ),
                           ]),
