@@ -9,10 +9,10 @@ import '../app_state.dart';
 
 const model3dTypes = XTypeGroup(
     label: '3D models',
-    extensions: ['step', 'stp', 'iges', 'igs', 'stl', '3mf', 'f3d', 'f3z'],
+    extensions: ['step', 'stp', 'iges', 'igs', 'stl', '3mf', 'f3d', 'f3z', 'scad', 'csg'],
     uniformTypeIdentifiers: ['public.data']);
 
-/// Imports a STEP/IGES/STL/3MF/F3D file chosen in a dialog.
+/// Imports a STEP/IGES/STL/3MF/F3D/SCAD file chosen in a dialog.
 Future<void> import3dDialog(DocumentState doc) async {
   final file = await openFile(acceptedTypeGroups: [model3dTypes]);
   if (file == null) return;

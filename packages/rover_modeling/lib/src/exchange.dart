@@ -6,6 +6,7 @@ import 'package:rover_occt/rover_occt.dart';
 
 import 'convert.dart';
 import 'f3d.dart';
+import 'scad.dart';
 import 'three_mf.dart';
 
 /// World meshes of solids and mesh entities, merged.
@@ -22,23 +23,10 @@ Mesh3 combinedMesh(Iterable<Entity> entities) {
   return Mesh3.fromTriangles([for (var i = 0; i < pos.length; i += 3) Vec3(pos[i], pos[i + 1], pos[i + 2])], idx);
 }
 
-/// Per-entity world meshes; solids re-tessellated finely when the kernel is
-/// available.
-List<Mesh3> _exportMeshes(List<Entity> entities) => [
-      for (final e in entities)
-        switch (e) {
-          Solid3dEntity() when OcctKernel.available =>
-            shapeOf(e).tessellate(linear: tolerances(e.mesh.bbox.diagonal).$1 / 4, angular: 0.15).mesh,
-          Solid3dEntity() => e.mesh,
-          MeshEntity() => e.mesh,
-          _ => null,
-        }
-    ].nonNulls.toList();
-
 /// Writes [entities] to STL; returns the triangle count. Solids are
 /// re-tessellated finely when the kernel is available.
 Future<int> exportStl(List<Entity> entities, String path, {bool binary = true}) async {
-  final mesh = combinedMesh([for (final m in _exportMeshes(entities)) MeshEntity(m)]);
+  final mesh = combinedMesh([for (final m in exportMeshes(entities)) MeshEntity(m)]);
   if (binary) {
     await File(path).writeAsBytes(encodeStlBinary(mesh), flush: true);
   } else {
@@ -55,15 +43,21 @@ ExchangeFormat? _format(String ext) => switch (ext) {
       _ => null,
     };
 
-/// Exports to STEP, IGES (solids, via the kernel), STL, or 3MF by extension.
-Future<void> exportFile(List<Entity> entities, String path, {Units units = Units.millimeters}) async {
+/// Exports to STEP, IGES (solids, via the kernel), STL, 3MF, or OpenSCAD
+/// (.scad/.csg) by extension. Pass [drawing] so solid feature recipes can
+/// be resolved into readable CSG.
+Future<void> exportFile(List<Entity> entities, String path, {Units units = Units.millimeters, Drawing? drawing}) async {
   final ext = _ext(path);
   if (ext == 'stl') {
     await exportStl(entities, path);
     return;
   }
   if (ext == '3mf') {
-    await File(path).writeAsBytes(encode3mf(_exportMeshes(entities), unit: units), flush: true);
+    await File(path).writeAsBytes(encode3mf(exportMeshes(entities), unit: units), flush: true);
+    return;
+  }
+  if (ext == 'scad' || ext == 'csg') {
+    await File(path).writeAsString(encodeScad(entities, drawing: drawing), flush: true);
     return;
   }
   final format = _format(ext) ?? (throw UnsupportedError('Unsupported 3D format ".$ext"'));
@@ -72,29 +66,21 @@ Future<void> exportFile(List<Entity> entities, String path, {Units units = Units
   OcctShape.export(shapes, path, format);
 }
 
-/// A closed mesh becomes a real B-rep solid when the kernel is available;
-/// open meshes (and kernel-less platforms) stay mesh entities.
-Entity _meshOrSolid(Mesh3 m, EntityCommon common) {
-  if (OcctKernel.available) {
-    try {
-      return solidFromShape(OcctShape.fromMesh(m, tolerance: m.bbox.diagonal * 1e-6), common: common);
-    } on OcctException {
-      // Not watertight — keep the mesh.
-    }
-  }
-  return MeshEntity(m, common: common);
-}
-
 /// Imports STEP/IGES (one solid entity per solid), STL, 3MF, SAT/SMT (ACIS /
-/// Shape Manager text, via the analytic subset), or F3D/F3Z (Fusion: real
+/// Shape Manager text, via the analytic subset), F3D/F3Z (Fusion: real
 /// B-rep bodies from the ASM `Breps.BlobParts` blobs, falling back to the
-/// cached display tessellation for bodies outside the subset). Watertight
+/// cached display tessellation for bodies outside the subset), or
+/// SCAD/CSG (OpenSCAD, via the openscad CLI's flattened CSG tree — real
+/// B-reps for the analytic subset, STL fallback for the rest). Watertight
 /// meshes are upgraded to solids when the kernel is available.
 Future<List<Entity>> importFile(String path, {EntityCommon common = const EntityCommon(), Units units = Units.unitless}) async {
   final ext = _ext(path);
-  if (ext == 'stl') return [_meshOrSolid(decodeStl(await File(path).readAsBytes()), common)];
+  if (ext == 'stl') return [meshOrSolid(decodeStl(await File(path).readAsBytes()), common)];
   if (ext == '3mf') {
-    return [for (final m in decode3mf(await File(path).readAsBytes(), units: units)) _meshOrSolid(m, common)];
+    return [for (final m in decode3mf(await File(path).readAsBytes(), units: units)) meshOrSolid(m, common)];
+  }
+  if (ext == 'scad' || ext == 'csg') {
+    return importScadFile(path, common: common, units: units);
   }
   if (ext == 'sat' || ext == 'smt') {
     if (!OcctKernel.available) throw UnsupportedError('SAT/SMT import needs the geometry kernel');
@@ -123,7 +109,7 @@ Future<List<Entity>> importFile(String path, {EntityCommon common = const Entity
     }
     return [
       ...result.solids,
-      for (final m in result.meshes) _meshOrSolid(m, common),
+      for (final m in result.meshes) meshOrSolid(m, common),
     ];
   }
   final format = _format(ext) ?? (throw UnsupportedError('Unsupported 3D format ".$ext"'));
