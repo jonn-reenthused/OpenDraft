@@ -170,6 +170,13 @@ class LuaRuntime {
   /// as an argument to [run].
   LuaRef get wrappedNatives => LuaRef(_wrappedRef!);
 
+  /// Compiles [source] and stores the chunk function (not yet run) in the
+  /// registry; returns its reference.
+  int loadForRef(String source, {String name = 'chunk'}) {
+    main.load(source, name);
+    return main.ref();
+  }
+
   /// Runs [source] and stores its first result in the registry.
   int runForRef(String source, {String name = 'chunk', List<Object?> args = const []}) {
     final base = main.top;

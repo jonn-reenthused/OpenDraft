@@ -6,6 +6,7 @@ import 'package:rover_commands/rover_commands.dart';
 import 'package:rover_document/rover_document.dart';
 import 'package:rover_geometry/rover_geometry.dart';
 
+import 'cad.dart';
 import 'lua_state.dart';
 import 'manifest.dart';
 import 'runtime.dart';
@@ -69,6 +70,33 @@ rover = {
     current = W.layer_current,
     set_current = W.layer_set_current,
   },
+  -- Solid modeling (needs the OCCT kernel). Constructors add an entity and
+  -- return its handle; booleans consume their operands into a parametric
+  -- feature and return the result's handle.
+  cad = {
+    box = W.cad_box,
+    cube = W.cad_box,
+    cylinder = W.cad_cylinder,
+    sphere = W.cad_sphere,
+    torus = W.cad_torus,
+    wedge = W.cad_wedge,
+    polyhedron = W.cad_polyhedron,
+    extrude = W.cad_extrude,
+    linear_extrude = W.cad_extrude,
+    revolve = W.cad_revolve,
+    rotate_extrude = W.cad_revolve,
+    union = W.cad_union,
+    difference = W.cad_subtract,
+    subtract = W.cad_subtract,
+    intersection = W.cad_intersect,
+    intersect = W.cad_intersect,
+    move = W.cad_move,
+    translate = W.cad_move,
+    rotate = W.cad_rotate,
+    scale = W.cad_scale,
+    copy = W.cad_copy,
+    mass = W.cad_mass,
+  },
   events = { on = W.on_event },
   ui = { message = W.message },
   geom = {
@@ -109,7 +137,12 @@ class LuaPluginHost {
   /// Receives plugin load errors and messages when no session is active.
   void Function(String message)? onLog;
 
-  LuaPluginHost({required this.registry, required this.sessionProvider, this.onLog});
+  int _scriptSeq = 0;
+
+  LuaPluginHost({required this.registry, required this.sessionProvider, this.onLog}) {
+    registry.register(CommandDef('LUASCRIPT', runFile,
+        description: 'Runs a .lua script in this drawing', group: 'Scripting', source: 'lua'));
+  }
 
   Iterable<LuaPlugin> get plugins => _plugins.values;
 
@@ -164,7 +197,56 @@ class LuaPluginHost {
     for (final n in _plugins.keys.toList()) {
       unload(n);
     }
+    registry.unregister('LUASCRIPT');
     _changes?.cancel();
+  }
+
+  // ------------------------------------------------------------ scripts
+
+  /// Runs [source] as an ad-hoc script inside command [ctx] with full
+  /// permissions (the user invoked it explicitly). The script body is a
+  /// command coroutine, so `rover.prompt.*` works in it.
+  Future<void> runSource(CommandContext ctx, String source, {String name = 'script'}) async {
+    late final LuaPlugin plugin;
+    plugin = LuaPlugin._(
+        const PluginManifest(name: 'script', permissions: PluginPermission.all),
+        LuaRuntime(natives: _natives(() => plugin)),
+        null);
+    try {
+      plugin.runtime.run(_apiLua, name: 'rover_api', args: [plugin.runtime.wrappedNatives]);
+      final ref = plugin.runtime.loadForRef(source, name: name);
+      await _runCommand(plugin, ref, ctx);
+    } finally {
+      // Script-registered commands can't outlive the runtime: unload them
+      // before closing or the registry would keep refs into a dead state.
+      for (final c in plugin.commands) {
+        registry.unregister(c);
+      }
+      plugin.runtime.close();
+    }
+  }
+
+  /// The `LUASCRIPT` command: prompts for a `.lua` path (or takes [path])
+  /// and runs the file as a script.
+  Future<void> runFile(CommandContext ctx) async {
+    final path = (await ctx.getString('Enter Lua file path (.lua)'))?.trim() ?? '';
+    if (path.isEmpty) return;
+    final String source;
+    try {
+      source = await File(path).readAsString();
+    } on FileSystemException catch (e) {
+      throw CommandError('Cannot read "$path": ${e.message}');
+    }
+    await runSource(ctx, source, name: p.basename(path));
+  }
+
+  /// Runs [source] as a one-shot command on [session] (which must be idle).
+  /// For UI entry points that have no [CommandContext].
+  Future<void> runInSession(CommandSession session, String source, {String name = 'script'}) {
+    final cmd = 'LUASRC${++_scriptSeq}';
+    registry.register(CommandDef(cmd, (ctx) => runSource(ctx, source, name: name),
+        group: 'Scripting', source: 'lua'));
+    return session.runCommand(cmd).whenComplete(() => registry.unregister(cmd));
   }
 
   /// Subscribes plugin event handlers to [drawing] changes.
@@ -497,6 +579,7 @@ class LuaPluginHost {
         pluginOf().handlers.putIfAbsent(event, () => []).add(fn.ref());
         return const [];
       },
+      ...cadNatives(session: session, requirePerm: require),
     };
   }
 
@@ -627,6 +710,10 @@ Map<String, Object?> entityToLua(Entity e) {
           'rotation': radToDeg(e.rotation),
           'scale': {'x': e.scale.x, 'y': e.scale.y},
           'attributes': {for (final at in e.attributes) at.tag: at.props.value},
+        },
+      Solid3dEntity() => {
+          'recipe': featureRecipe(e)?.op,
+          'consumed': isFeatureConsumed(e),
         },
       _ => const <String, Object?>{},
     },

@@ -67,9 +67,19 @@ class GpuScene3DRenderer {
     }
     return null;
   }
-  final Map<(Mesh3, int), Float32List> _meshCache = {};
+  /// Vertex buffers cached per (mesh, shading colour): uploaded once to a
+  /// device buffer instead of staged through the per-frame [HostBuffer].
+  /// (HostBuffer.emplace overflows its 1MB block list on big scenes —
+  /// the write lands past the block end and throws.)
+  final Map<(Mesh3, int), (gpu.BufferView, int)> _vbCache = {};
 
   static const _floatsPerVertex = 10; // position, normal, colour
+
+  /// Uploads [data] to a device buffer and returns a view covering it.
+  gpu.BufferView _upload(gpu.GpuContext ctx, ByteData data) {
+    final buf = ctx.createDeviceBufferWithCopy(data)..flush();
+    return gpu.BufferView(buf, offsetInBytes: 0, lengthInBytes: data.lengthInBytes);
+  }
 
   void _vertex(List<double> out, Vec3 p, Vec3 n, ui.Color c) =>
       out.addAll([p.x, p.y, p.z, n.x, n.y, n.z, c.r, c.g, c.b, c.a]);
@@ -109,8 +119,8 @@ class GpuScene3DRenderer {
     // Geometry: shaded triangles, then edge lines.
     final faces = style != VisualStyle.wireframe && style != VisualStyle.wireframe2d;
     final edges = style != VisualStyle.shaded;
-    final tris = <Float32List>[];
-    final trisTranslucent = <Float32List>[];
+    final tris = <(gpu.BufferView, int)>[];
+    final trisTranslucent = <(gpu.BufferView, int)>[];
     final lines = <double>[];
     const hlColor = ui.Color(0xFF4FA3FF);
     final planes = sectionPlanes(drawing, space);
@@ -145,7 +155,8 @@ class GpuScene3DRenderer {
             line([for (final p in l.tessellate(view.pixelSize)) m.transform(p.toVec3())], hl ? hlColor : c);
           }
         case SectionPlaneEntity():
-          trisTranslucent.add(_meshTriangles(e.quadMesh, hl ? hlColor.withAlpha(60) : const ui.Color(0x2E4FA3FF)));
+          final q = _meshTriangles(e.quadMesh, hl ? hlColor.withAlpha(60) : const ui.Color(0x2E4FA3FF));
+          trisTranslucent.add((_upload(ctx, q.buffer.asByteData()), q.length ~/ _floatsPerVertex));
           line([...e.quadPoints, e.quadPoints.first], hl ? hlColor : const ui.Color(0xFF4FA3FF));
         case InsertEntity():
           for (final p in drawing.renderParts(e)) {
@@ -158,10 +169,15 @@ class GpuScene3DRenderer {
           }
       }
       if (mesh != null) {
+        final m = mesh;
         if (faces) {
           final shade = style == VisualStyle.hidden ? background : (hl ? ui.Color.lerp(base, hlColor, 0.35)! : base);
-          final key = (mesh, shade.toARGB32());
-          (shade.a < 1 ? trisTranslucent : tris).add(_meshCache[key] ??= _meshTriangles(mesh, shade));
+          final key = (m, shade.toARGB32());
+          final vb = _vbCache[key] ??= () {
+            final data = _meshTriangles(m, shade);
+            return (_upload(ctx, data.buffer.asByteData()), data.length ~/ _floatsPerVertex);
+          }();
+          (shade.a < 1 ? trisTranslucent : tris).add(vb);
           // Section caps: the shader clips the walls; the cut face itself is
           // generated from the clip boundary.
           for (var i = 0; i < planes.length; i++) {
@@ -170,7 +186,10 @@ class GpuScene3DRenderer {
             for (var j = 0; j < planes.length; j++) {
               if (cap != null && j != i) cap = clipMesh(cap, planes[j]).mesh;
             }
-            if (cap != null && cap.triangleCount > 0) tris.add(_meshTriangles(cap, shade));
+            if (cap != null && cap.triangleCount > 0) {
+              final data = _meshTriangles(cap, shade);
+              tris.add((_upload(ctx, data.buffer.asByteData()), data.length ~/ _floatsPerVertex));
+            }
             for (final l in r.capLoops) {
               line([...l, l.first], base);
             }
@@ -227,16 +246,15 @@ class GpuScene3DRenderer {
     final vSlot = pipeline.vertexShader.getUniformSlot('FrameInfo');
     final fSlot = pipeline.fragmentShader.getUniformSlot('FragInfo');
     final faceStyle = switch (style) { VisualStyle.hidden => 0, VisualStyle.conceptual => 2, _ => 1 };
-    if (tris.isNotEmpty) {
+    if (tris.isNotEmpty || trisTranslucent.isNotEmpty) {
       pass
         ..setPrimitiveType(gpu.PrimitiveType.triangle)
         ..bindUniform(vSlot, frame(0))
         ..bindUniform(fSlot, frag(faceStyle));
-      for (final t in tris.followedBy(trisTranslucent)) {
-        if (t.isEmpty) continue;
+      for (final (v, n) in tris.followedBy(trisTranslucent)) {
         pass
-          ..bindVertexBuffer(host.emplace(t.buffer.asByteData()))
-          ..draw(t.length ~/ _floatsPerVertex);
+          ..bindVertexBuffer(v)
+          ..draw(n);
       }
     }
     if (lines.isNotEmpty) {
@@ -245,7 +263,7 @@ class GpuScene3DRenderer {
         ..setPrimitiveType(gpu.PrimitiveType.line)
         ..bindUniform(vSlot, frame(faces ? 2e-4 : 0))
         ..bindUniform(fSlot, frag(0))
-        ..bindVertexBuffer(host.emplace(data.buffer.asByteData()))
+        ..bindVertexBuffer(_upload(ctx, data.buffer.asByteData()))
         ..draw(data.length ~/ _floatsPerVertex);
     }
     cb.submit();
