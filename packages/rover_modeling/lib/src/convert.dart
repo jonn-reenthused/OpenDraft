@@ -31,6 +31,32 @@ Solid3dEntity solidFromShape(OcctShape shape, {EntityCommon common = const Entit
   return e;
 }
 
+/// Per-entity world meshes; solids re-tessellated finely when the kernel is
+/// available. Used by mesh-oriented exports (STL, 3MF, OpenSCAD polyhedra).
+List<Mesh3> exportMeshes(List<Entity> entities) => [
+      for (final e in entities)
+        switch (e) {
+          Solid3dEntity() when OcctKernel.available =>
+            shapeOf(e).tessellate(linear: tolerances(e.mesh.bbox.diagonal).$1 / 4, angular: 0.15).mesh,
+          Solid3dEntity() => e.mesh,
+          MeshEntity() => e.mesh,
+          _ => null,
+        }
+    ].nonNulls.toList();
+
+/// A closed mesh becomes a real B-rep solid when the kernel is available;
+/// open meshes (and kernel-less platforms) stay mesh entities.
+Entity meshOrSolid(Mesh3 m, EntityCommon common) {
+  if (OcctKernel.available) {
+    try {
+      return solidFromShape(OcctShape.fromMesh(m, tolerance: m.bbox.diagonal * 1e-6), common: common);
+    } on OcctException {
+      // Not watertight — keep the mesh.
+    }
+  }
+  return MeshEntity(m, common: common);
+}
+
 /// Re-tessellates solids that lack B-rep edges (e.g. read from a file) so
 /// their edges display and can be picked. Not undoable; no-op without the
 /// kernel.

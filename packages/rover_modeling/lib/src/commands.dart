@@ -43,8 +43,8 @@ void registerModelingCommands(CommandRegistry r) {
     ('CHAMFEREDGE', (CommandContext c) => edgeCommand(c, chamfer: true), 'Bevels solid edges'),
     ('MASSPROP', massprop, 'Reports mass properties of solids and regions'),
     ('STLOUT', stlout, 'Exports solids and meshes to STL'),
-    ('EXPORT3D', export3d, 'Exports solids to STEP, IGES, STL, or 3MF'),
-    ('IMPORT3D', import3d, 'Imports STEP, IGES, STL, 3MF, SAT, or F3D files'),
+    ('EXPORT3D', export3d, 'Exports solids to STEP, IGES, STL, 3MF, or OpenSCAD'),
+    ('IMPORT3D', import3d, 'Imports STEP, IGES, STL, 3MF, SAT, F3D, or SCAD files'),
     ('ALIGN', align, 'Moves and rotates objects to mate a face, edge, or point to another object'),
     ('ARRAY', array, 'Creates a rectangular, polar, or path array'),
   ]) {
@@ -1072,10 +1072,10 @@ Future<void> stlout(CommandContext ctx) async {
 Future<void> export3d(CommandContext ctx) async {
   final sel = (await ctx.getSelection(message: 'Select solids or meshes')).where((e) => e is Solid3dEntity || e is MeshEntity).toList();
   if (sel.isEmpty) throw const CommandError('Select solids or meshes.');
-  final path = await ctx.getString('Enter file path (.step, .stp, .iges, .igs, .stl, or .3mf)');
+  final path = await ctx.getString('Enter file path (.step, .stp, .iges, .igs, .stl, .3mf, or .scad)');
   if (path == null || path.isEmpty) return;
   try {
-    await exportFile(sel, path, units: ctx.drawing.header.units);
+    await exportFile(sel, path, units: ctx.drawing.header.units, drawing: ctx.drawing);
   } on OcctException catch (e) {
     throw CommandError(e.message);
   } on UnsupportedError catch (e) {
@@ -1085,7 +1085,7 @@ Future<void> export3d(CommandContext ctx) async {
 }
 
 Future<void> import3d(CommandContext ctx) async {
-  final path = await ctx.getString('Enter file path (.step, .stp, .iges, .igs, .stl, .3mf, .sat, .smt, .f3d, or .f3z)');
+  final path = await ctx.getString('Enter file path (.step, .stp, .iges, .igs, .stl, .3mf, .sat, .smt, .f3d, .f3z, .scad, or .csg)');
   if (path == null || path.isEmpty) return;
   List<Entity> made;
   try {
