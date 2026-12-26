@@ -1,10 +1,5 @@
 -- Great Pyramid of Giza, assembled block by block with rover.cad.
 -- Run via Tools → Run Lua Script… or the Script panel.
---
--- Each course is a perimeter ring of blocks (like the real thing); the
--- course count controls both the number of layers and the block size.
--- The real pyramid: ~230 m sides, ~146 m tall, ~210 courses, ~2.3 million
--- blocks — the defaults here are gentler.
 
 local TONES = { 32, 34, 40 }   -- weathered limestone ACI colors
 local GOLD = 50                -- capstone

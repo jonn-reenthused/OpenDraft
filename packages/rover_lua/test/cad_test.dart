@@ -194,7 +194,7 @@ void main() {
 
   test('cad calls need document.write permission', () async {
     host.load(
-        PluginManifest(name: 'noperm', permissions: const {'commands'}),
+        const PluginManifest(name: 'noperm', permissions: {'commands'}),
         'rover.command.register("NOBOX", function() rover.cad.box{size={1,1,1}} end)');
     await s.script(['NOBOX']);
     expect(s.history.any((h) => h.contains('document.write')), isTrue);
