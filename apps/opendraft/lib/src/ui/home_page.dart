@@ -201,11 +201,12 @@ class _HomePageState extends ConsumerState<HomePage> {
           for (final c in ['MITRE', 'DRILLPRESS', 'ROUTER']) MenuEntry(_title(c), onSelected: () => _cmd(c)),
           const MenuEntry.divider(),
           MenuEntry('Mass Properties', onSelected: () => _cmd('MASSPROP')),
-          MenuEntry('Import STEP/IGES/STL/3MF/F3D…', onSelected: () => import3dDialog(doc)),
+          MenuEntry('Import STEP/IGES/STL/3MF/F3D/SCAD…', onSelected: () => import3dDialog(doc)),
           MenuEntry('Export STEP…', onSelected: () => export3dDialog(doc)),
           MenuEntry('Export IGES…', onSelected: () => export3dDialog(doc, extension: 'iges')),
           MenuEntry('Export STL…', onSelected: () => export3dDialog(doc, extension: 'stl')),
           MenuEntry('Export 3MF…', onSelected: () => export3dDialog(doc, extension: '3mf')),
+          MenuEntry('Export OpenSCAD…', onSelected: () => export3dDialog(doc, extension: 'scad')),
         ]),
         MenuEntry('Draw', children: [
           for (final c in ['LINE', 'PLINE', 'CIRCLE', 'ARC', 'RECTANG', 'ELLIPSE', 'POINT'])
